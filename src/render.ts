@@ -361,11 +361,14 @@ export function drawSeenSun(ctx: CanvasRenderingContext2D, v: View, dir: Vec3): 
   if (!p) return;
   const r = Math.max(1.5, focalPx(v.frame, v.fov) * v.cover.scale * Math.tan(SUN_RADIUS * DEG));
   ctx.save();
+  // A dark ring just outside the disc, so it shows against the bright sun and sky.
+  ctx.beginPath();
+  ctx.arc(p[0], p[1], r + 1.5, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+  ctx.lineWidth = 3;
+  ctx.stroke();
   ctx.beginPath();
   ctx.arc(p[0], p[1], r, 0, Math.PI * 2);
-  ctx.strokeStyle = HALO;
-  ctx.lineWidth = 2;
-  ctx.stroke();
   ctx.fillStyle = '#ffffff';
   ctx.fill();
   ctx.restore();
