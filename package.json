@@ -1,0 +1,21 @@
+{
+  "name": "sunshine",
+  "version": "0.1.0",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host",
+    "test": "TZ=UTC vitest run"
+  },
+  "type": "module",
+  "dependencies": {
+    "astronomy-engine": "^2.1.19",
+    "geomagnetism": "^0.2.0"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vitest": "^4.1.12"
+  },
+  "private": true
+}

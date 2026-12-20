@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#000000" />
+    <title>sunshine</title>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <video id="cam" autoplay muted playsinline></video>
+    <canvas id="overlay"></canvas>
+
+    <div id="info" class="panel">
+      <div id="place">Location: —</div>
+      <div id="times">—</div>
+      <div id="heading">—</div>
+      <div id="lock" class="lock compass">Raw compass</div>
+    </div>
+
+    <div id="bottom">
+      <div id="measure" class="panel" hidden>
+        <div class="mrow">
+          <span class="tag a">A</span>
+          <input id="sliderA" type="range" min="0" max="364" step="1" />
+          <span id="labelA" class="mlabel"></span>
+        </div>
+        <div class="mrow">
+          <label class="tag b"><input id="useB" type="checkbox" /> B</label>
+          <input id="sliderB" type="range" min="0" max="364" step="1" disabled />
+          <span id="labelB" class="mlabel"></span>
+        </div>
+        <div id="window" class="window"></div>
+      </div>
+
+      <div id="controls" class="panel">
+        <div class="row">
+          <input id="date" type="date" />
+          <input id="time" type="time" step="60" />
+          <button id="now" class="small">Now</button>
+        </div>
+        <div class="row">
+          <button id="measureBtn">Measure</button>
+          <button id="freezeBtn">Freeze</button>
+          <button id="settingsBtn" aria-label="Settings">⚙</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="settings" class="panel sheet" hidden>
+      <h2>Settings</h2>
+      <label class="field">
+        Camera field of view: <b id="fovVal"></b>
+        <input id="fov" type="range" min="30" max="110" step="0.5" />
+        <small id="fovNote"></small>
+      </label>
+      <button id="resetLock">Reset sun lock</button>
+      <div class="field">
+        Location (overrides GPS)
+        <div class="row">
+          <input id="lat" type="number" step="any" placeholder="Latitude" />
+          <input id="lon" type="number" step="any" placeholder="Longitude" />
+        </div>
+        <div class="row">
+          <button id="setPlace" class="small">Set</button>
+          <button id="useGps" class="small">Use GPS</button>
+        </div>
+      </div>
+      <small id="diag"></small>
+      <button id="closeSettings">Close</button>
+    </div>
+
+    <div id="start">
+      <div class="card">
+        <h1>sunshine</h1>
+        <p>See the sun's path through your camera: today, the solstices, and any date you choose.</p>
+        <p class="note">Asks for camera, motion and location access.</p>
+        <button id="startBtn">Start</button>
+        <div id="startMsg" class="note"></div>
+      </div>
+    </div>
+
+    <div id="toast" hidden></div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

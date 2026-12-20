@@ -1,0 +1,130 @@
+import { describe, expect, it } from 'vitest';
+import { dayTimes, declinationTable, mirrorDay, solstices, sunPath, sunPosition, indexOfDay } from '../src/astro';
+import { correctedQ, project, unproject, viewDir } from '../src/camera-model';
+import { DEG, Quat, axisAngle, azAltFromDir, dirFromAzAlt, fromDeviceEuler, mul } from '../src/quat';
+import { SunLock, detectSun } from '../src/sunlock';
+
+// Tests run with TZ=UTC (see package.json), so local days are UTC days.
+
+describe('astro', () => {
+  it('puts the sun near the zenith at the equator at the March equinox, solar noon', () => {
+    const s = sunPosition({ lat: 0, lon: 0, alt: 0 }, new Date(Date.UTC(2024, 2, 20, 12, 7)));
+    expect(s.alt).toBeGreaterThan(89);
+  });
+
+  it('finds London midsummer sunrise and sunset', () => {
+    const t = dayTimes({ lat: 51.5074, lon: -0.1278, alt: 0 }, { y: 2025, m: 5, d: 21 });
+    // Published: 04:43 and 21:21 BST = 03:43 and 20:21 UTC.
+    expect(Math.abs(t.rise!.getTime() - Date.UTC(2025, 5, 21, 3, 43))).toBeLessThan(2 * 60000);
+    expect(Math.abs(t.set!.getTime() - Date.UTC(2025, 5, 21, 20, 21))).toBeLessThan(2 * 60000);
+    expect(t.transit!.getUTCHours()).toBe(12);
+  });
+
+  it('finds the 2025 solstices', () => {
+    const s = solstices(2025);
+    expect(Math.abs(s.june.getTime() - Date.UTC(2025, 5, 21, 2, 42))).toBeLessThan(5 * 60000);
+    expect(Math.abs(s.december.getTime() - Date.UTC(2025, 11, 21, 15, 3))).toBeLessThan(5 * 60000);
+  });
+
+  it('samples a day with hour marks', () => {
+    const pts = sunPath({ lat: 40, lon: -75, alt: 0 }, { y: 2025, m: 2, d: 1 });
+    expect(pts.length).toBe(145);
+    expect(pts.filter((p) => p.hour !== null).length).toBe(25);
+  });
+
+  it('pairs mirror days across the solstice', () => {
+    const table = declinationTable(2025);
+    const may1 = indexOfDay({ y: 2025, m: 4, d: 1 });
+    const m = mirrorDay(table, may1)!;
+    // May 1 ↔ about Aug 12
+    const aug12 = indexOfDay({ y: 2025, m: 7, d: 12 });
+    expect(Math.abs(m - aug12)).toBeLessThanOrEqual(2);
+    expect(mirrorDay(table, indexOfDay({ y: 2025, m: 5, d: 21 }))).toBeNull();
+  });
+});
+
+describe('orientation and projection', () => {
+  it('maps a phone held upright facing north to a camera pointing north', () => {
+    const q = fromDeviceEuler(0, 90, 0);
+    const v = azAltFromDir(viewDir(q));
+    expect(v.az % 360).toBeCloseTo(0, 5);
+    expect(v.alt).toBeCloseTo(0, 5);
+  });
+
+  it('maps alpha = 90 (rotated counter-clockwise) to facing west', () => {
+    const v = azAltFromDir(viewDir(fromDeviceEuler(90, 90, 0)));
+    expect(v.az).toBeCloseTo(270, 5);
+  });
+
+  it('round-trips pixels through project and unproject', () => {
+    const q = mul(axisAngle([0, 0, 1], -130 * DEG), axisAngle([1, 0, 0], 110 * DEG));
+    const frame = { w: 1080, h: 1920 };
+    const d = dirFromAzAlt(140, 25);
+    const px = project(q, d, frame, 65)!;
+    const back = unproject(q, px, frame, 65);
+    expect(back[0]).toBeCloseTo(d[0], 6);
+    expect(back[1]).toBeCloseTo(d[1], 6);
+    expect(back[2]).toBeCloseTo(d[2], 6);
+  });
+});
+
+describe('sun lock', () => {
+  function disc(w: number, h: number, cx: number, cy: number, r: number, bg = 120): Uint8Array {
+    const lum = new Uint8Array(w * h).fill(bg);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if ((x - cx) ** 2 + (y - cy) ** 2 <= r * r) lum[y * w + x] = 255;
+    return lum;
+  }
+
+  it('finds a bright disc near the prediction', () => {
+    const lum = disc(135, 240, 60, 100, 4);
+    const b = detectSun(lum, 135, 240, [70, 110], 40, 20)!;
+    expect(b.x).toBeCloseTo(60.5, 0);
+    expect(b.y).toBeCloseTo(100.5, 0);
+  });
+
+  it('rejects a large saturated region', () => {
+    const lum = disc(135, 240, 60, 100, 40);
+    expect(detectSun(lum, 135, 240, [60, 100], 40, 10)).toBeNull();
+  });
+
+  it('rejects a frame with nothing saturated', () => {
+    expect(detectSun(new Uint8Array(135 * 240).fill(200), 135, 240, [60, 100], 40, 10)).toBeNull();
+  });
+
+  it('recovers a compass error and the field of view from sightings', () => {
+    const trueYaw = 12 * DEG;
+    const truePitch = 1 * DEG;
+    const trueFov = 70;
+    const frame = { w: 1080, h: 1920 };
+    const sun = dirFromAzAlt(200, 30);
+    const lock = new SunLock(60);
+    // Raw sensor orientations: the camera pointed near the sun at various offsets.
+    let t = 0;
+    for (let i = 0; i < 40; i++) {
+      const az = 200 - 12 + (i % 8 - 4) * 4;
+      const el = 30 + (Math.floor(i / 8) - 2) * 5;
+      const raw: Quat = mul(axisAngle([0, 0, 1], -az * DEG), axisAngle([1, 0, 0], (90 + el) * DEG));
+      const truth = correctedQ(raw, { yaw: trueYaw, pitch: truePitch });
+      const px = project(truth, sun, frame, trueFov);
+      if (!px) continue;
+      lock.add(raw, sun, px, frame, (t += 100));
+    }
+    expect(lock.yaw / DEG).toBeCloseTo(12, 1);
+    expect(lock.pitch / DEG).toBeCloseTo(1, 1);
+    expect(lock.fov).toBeCloseTo(70, 0);
+    expect(lock.fovSd).toBeLessThan(1.5);
+  });
+
+  it('keeps the field of view at its prior when the sun is only seen at the centre', () => {
+    const frame = { w: 1080, h: 1920 };
+    const sun = dirFromAzAlt(200, 30);
+    const lock = new SunLock(65);
+    const raw: Quat = mul(axisAngle([0, 0, 1], -190 * DEG), axisAngle([1, 0, 0], 120 * DEG));
+    const truth = correctedQ(raw, { yaw: -10 * DEG, pitch: 0 });
+    // Aim so the sun lands at the centre in the true orientation.
+    const px = project(truth, sun, frame, 65)!;
+    for (let i = 0; i < 10; i++) lock.add(raw, sun, px, frame, i * 100);
+    expect(lock.fov).toBeCloseTo(65, 0);
+    expect(lock.fovSd).toBeGreaterThan(3);
+  });
+});

@@ -1,0 +1,527 @@
+import {
+  Day,
+  PathPoint,
+  dayFromIndex,
+  dayOf,
+  dayTimes,
+  daysInYear,
+  declinationTable,
+  indexOfDay,
+  mirrorDay,
+  sameDay,
+  solstices,
+  sunPath,
+  sunPosition,
+} from './astro';
+import { Camera } from './camera';
+import { Frame, correctedQ, coverFit, project, unproject, viewDir } from './camera-model';
+import { DEG, Quat, azAltFromDir, dirFromAzAlt } from './quat';
+import { View, drawCompass, drawPath, drawSun } from './render';
+import { Fix, Orientation, savePlace, savedPlace, watchLocation } from './sensors';
+import { SunLock, detectSun, luminance } from './sunlock';
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+const video = $<HTMLVideoElement>('cam');
+const canvas = $<HTMLCanvasElement>('overlay');
+const ctx = canvas.getContext('2d')!;
+const ui = {
+  place: $('place'),
+  times: $('times'),
+  heading: $('heading'),
+  lock: $('lock'),
+  date: $<HTMLInputElement>('date'),
+  time: $<HTMLInputElement>('time'),
+  now: $<HTMLButtonElement>('now'),
+  measureBtn: $<HTMLButtonElement>('measureBtn'),
+  freezeBtn: $<HTMLButtonElement>('freezeBtn'),
+  settingsBtn: $<HTMLButtonElement>('settingsBtn'),
+  measure: $('measure'),
+  sliderA: $<HTMLInputElement>('sliderA'),
+  sliderB: $<HTMLInputElement>('sliderB'),
+  useB: $<HTMLInputElement>('useB'),
+  labelA: $('labelA'),
+  labelB: $('labelB'),
+  window: $('window'),
+  settings: $('settings'),
+  fov: $<HTMLInputElement>('fov'),
+  fovVal: $('fovVal'),
+  fovNote: $('fovNote'),
+  resetLock: $<HTMLButtonElement>('resetLock'),
+  lat: $<HTMLInputElement>('lat'),
+  lon: $<HTMLInputElement>('lon'),
+  setPlace: $<HTMLButtonElement>('setPlace'),
+  useGps: $<HTMLButtonElement>('useGps'),
+  diag: $('diag'),
+  closeSettings: $<HTMLButtonElement>('closeSettings'),
+  start: $('start'),
+  startBtn: $<HTMLButtonElement>('startBtn'),
+  startMsg: $('startMsg'),
+  toast: $('toast'),
+};
+
+// ---------- State ----------
+
+const FOV_KEY = 'sunshine.fov';
+const DEFAULT_FOV = 65; // long-side FOV of a typical phone main camera in video mode
+
+function loadFov(): { fov: number; auto: boolean } {
+  try {
+    const v = JSON.parse(localStorage.getItem(FOV_KEY) ?? 'null');
+    if (v && typeof v.fov === 'number') return { fov: v.fov, auto: !!v.auto };
+  } catch {
+    /* ignore */
+  }
+  return { fov: DEFAULT_FOV, auto: false };
+}
+function saveFov(fov: number, auto: boolean): void {
+  localStorage.setItem(FOV_KEY, JSON.stringify({ fov, auto }));
+}
+
+const fovSetting = loadFov();
+const orientation = new Orientation();
+const camera = new Camera(video);
+const lock = new SunLock(fovSetting.fov);
+
+let place: Fix | null = savedPlace();
+let manualPlace = place?.source === 'manual';
+let live = true; // date/time follow the clock
+let selected = new Date();
+let measuring = false;
+let frozen: { image: HTMLCanvasElement; screenQ: Quat; frame: Frame } | null = null;
+let fovAuto = fovSetting.auto;
+
+interface PathSet {
+  key: string;
+  main: PathPoint[];
+  june: PathPoint[];
+  december: PathPoint[];
+  juneDay: Day;
+  decDay: Day;
+}
+let paths: PathSet | null = null;
+const measurePaths: { A: { key: string; pts: PathPoint[] } | null; B: { key: string; pts: PathPoint[] } | null } = { A: null, B: null };
+let declTable: { year: number; table: number[] } | null = null;
+
+// ---------- Helpers ----------
+
+const fmtTime = (t: Date | null) => (t ? t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—');
+const fmtDay = (d: Day) => new Date(d.y, d.m, d.d).toLocaleDateString([], { month: 'short', day: 'numeric' });
+const pad = (n: number) => String(n).padStart(2, '0');
+
+function toast(msg: string, ms = 4000): void {
+  ui.toast.textContent = msg;
+  ui.toast.hidden = false;
+  clearTimeout((toast as unknown as { t?: number }).t);
+  (toast as unknown as { t?: number }).t = window.setTimeout(() => (ui.toast.hidden = true), ms);
+}
+
+function placeKey(): string {
+  return place ? `${place.lat.toFixed(3)},${place.lon.toFixed(3)}` : '';
+}
+
+function ensurePaths(): void {
+  if (!place) return;
+  const day = dayOf(selected);
+  const key = `${placeKey()}|${day.y}-${day.m}-${day.d}`;
+  if (paths?.key === key) return;
+  const s = solstices(day.y);
+  const juneDay = dayOf(s.june);
+  const decDay = dayOf(s.december);
+  paths = { key, main: sunPath(place, day), june: sunPath(place, juneDay), december: sunPath(place, decDay), juneDay, decDay };
+  updateTimes();
+}
+
+function measureYear(): number {
+  return selected.getFullYear();
+}
+
+function ensureDeclTable(): number[] {
+  const y = measureYear();
+  if (declTable?.year !== y) declTable = { year: y, table: declinationTable(y) };
+  return declTable.table;
+}
+
+function measurePath(which: 'A' | 'B', index: number): PathPoint[] | null {
+  if (!place) return null;
+  const day = dayFromIndex(measureYear(), index);
+  const key = `${placeKey()}|${day.y}-${day.m}-${day.d}`;
+  const cur = measurePaths[which];
+  if (cur?.key === key) return cur.pts;
+  const pts = sunPath(place, day, 5);
+  measurePaths[which] = { key, pts };
+  return pts;
+}
+
+// ---------- UI updates ----------
+
+function updatePlaceUi(): void {
+  if (!place) {
+    ui.place.textContent = 'Location: waiting…';
+    return;
+  }
+  const alt = place.altKnown ? ` · ${Math.round(place.alt)} m` : '';
+  const acc = place.accuracy != null ? ` (±${Math.round(place.accuracy)} m)` : '';
+  const src = place.source === 'gps' ? '' : place.source === 'manual' ? ' · manual' : ' · last known';
+  ui.place.textContent = `${place.lat.toFixed(5)}, ${place.lon.toFixed(5)}${alt}${acc}${src}`;
+}
+
+function updateTimes(): void {
+  if (!place) return;
+  const day = dayOf(selected);
+  const t = dayTimes(place, day);
+  const label = sameDay(day, dayOf(new Date())) ? 'Today' : fmtDay(day);
+  ui.times.textContent = `${label}: ↑ ${fmtTime(t.rise)} · noon ${fmtTime(t.transit)} · ↓ ${fmtTime(t.set)}`;
+}
+
+function syncDateInputs(): void {
+  ui.date.value = `${selected.getFullYear()}-${pad(selected.getMonth() + 1)}-${pad(selected.getDate())}`;
+  ui.time.value = `${pad(selected.getHours())}:${pad(selected.getMinutes())}`;
+  ui.now.classList.toggle('on', live);
+}
+
+function setupSliders(): void {
+  const n = daysInYear(measureYear());
+  for (const s of [ui.sliderA, ui.sliderB]) s.max = String(n - 1);
+  const today = indexOfDay(dayOf(selected));
+  ui.sliderA.value = String(today);
+  ui.sliderB.value = String(Math.min(n - 1, today + 30));
+  updateMeasureUi();
+}
+
+function sliderLabel(index: number): string {
+  const y = measureYear();
+  const mirror = mirrorDay(ensureDeclTable(), index);
+  const main = fmtDay(dayFromIndex(y, index));
+  return mirror === null ? `${main} (solstice: path turns here)` : `${main} · same path ${fmtDay(dayFromIndex(y, mirror))}`;
+}
+
+function updateMeasureUi(): void {
+  const a = Number(ui.sliderA.value);
+  const b = Number(ui.sliderB.value);
+  ui.sliderB.disabled = !ui.useB.checked;
+  ui.labelA.textContent = sliderLabel(a);
+  ui.labelB.textContent = ui.useB.checked ? sliderLabel(b) : '';
+  if (ui.useB.checked) {
+    const y = measureYear();
+    const lo = Math.min(a, b);
+    const hi = Math.max(a, b);
+    ui.window.textContent = `Window: ${fmtDay(dayFromIndex(y, lo))} – ${fmtDay(dayFromIndex(y, hi))} (${hi - lo + 1} days)`;
+  } else {
+    ui.window.textContent = '';
+  }
+}
+
+function updateFovUi(): void {
+  ui.fov.value = String(lock.fov.toFixed(1));
+  ui.fovVal.textContent = `${lock.fov.toFixed(1)}°`;
+  ui.fovNote.textContent = fovAuto
+    ? 'Measured from the sun as the phone moved.'
+    : Number.isFinite(lock.fovSd) && lock.fovSd < 5
+      ? `Measuring from the sun… ±${lock.fovSd.toFixed(1)}°`
+      : 'Default. Measured automatically when the sun is seen at different spots in the frame.';
+}
+
+// ---------- Start / permissions ----------
+
+ui.startBtn.addEventListener('click', async () => {
+  ui.startBtn.disabled = true;
+  const problems: string[] = [];
+
+  // iOS needs the orientation permission requested directly in the tap handler.
+  const orientOk = await orientation.requestPermission();
+  if (!orientOk) problems.push('Motion access denied: drag the view to look around.');
+  orientation.start();
+
+  try {
+    await camera.start();
+  } catch {
+    problems.push('No camera: paths are drawn over a plain sky.');
+  }
+
+  watchLocation(
+    (f) => {
+      if (manualPlace) return;
+      place = f;
+      savePlace(f);
+      onPlaceChanged();
+    },
+    (msg) => {
+      if (!place) toast(`${msg} Set a location in Settings (⚙).`, 6000);
+    },
+  );
+
+  requestWakeLock();
+  ui.start.hidden = true;
+  if (problems.length) toast(problems.join(' '), 6000);
+
+  // Desktop browsers often have no orientation sensor even when permission "succeeds".
+  setTimeout(() => {
+    if (orientation.kind === 'none') toast('No motion sensor found: drag the view to look around.', 5000);
+  }, 2500);
+});
+
+async function requestWakeLock(): Promise<void> {
+  const nav = navigator as Navigator & { wakeLock?: { request(type: 'screen'): Promise<unknown> } };
+  try {
+    await nav.wakeLock?.request('screen');
+  } catch {
+    /* not supported or refused */
+  }
+}
+// The wake lock is released when the page is hidden; take it again on return.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && ui.start.hidden) requestWakeLock();
+});
+
+function onPlaceChanged(): void {
+  if (!place) return;
+  orientation.setPlace(place);
+  updatePlaceUi();
+  ensurePaths();
+  updateTimes();
+}
+
+// ---------- Controls ----------
+
+ui.date.addEventListener('change', () => {
+  const [y, m, d] = ui.date.value.split('-').map(Number);
+  if (!y) return;
+  live = false;
+  selected = new Date(y, m - 1, d, selected.getHours(), selected.getMinutes());
+  afterDateChange();
+});
+ui.time.addEventListener('change', () => {
+  const [h, min] = ui.time.value.split(':').map(Number);
+  if (Number.isNaN(h)) return;
+  live = false;
+  selected = new Date(selected.getFullYear(), selected.getMonth(), selected.getDate(), h, min);
+  afterDateChange();
+});
+ui.now.addEventListener('click', () => {
+  live = true;
+  selected = new Date();
+  afterDateChange();
+});
+
+let lastYear = selected.getFullYear();
+function afterDateChange(): void {
+  syncDateInputs();
+  ensurePaths();
+  updateTimes();
+  if (selected.getFullYear() !== lastYear) {
+    lastYear = selected.getFullYear();
+    setupSliders();
+  }
+}
+
+ui.measureBtn.addEventListener('click', () => {
+  measuring = !measuring;
+  ui.measure.hidden = !measuring;
+  ui.measureBtn.classList.toggle('on', measuring);
+  if (measuring) updateMeasureUi();
+});
+ui.sliderA.addEventListener('input', updateMeasureUi);
+ui.sliderB.addEventListener('input', updateMeasureUi);
+ui.useB.addEventListener('change', updateMeasureUi);
+
+ui.freezeBtn.addEventListener('click', () => {
+  if (frozen) {
+    frozen = null;
+  } else {
+    const q = orientation.screenQ();
+    const image = camera.snapshot();
+    const frame = camera.frame() ?? virtualFrame();
+    if (!q) {
+      toast('No orientation yet; nothing to freeze.');
+      return;
+    }
+    frozen = { image: image ?? document.createElement('canvas'), screenQ: q, frame };
+    if (!image) frozen.image.width = 0;
+  }
+  ui.freezeBtn.classList.toggle('on', !!frozen);
+  ui.freezeBtn.textContent = frozen ? 'Frozen' : 'Freeze';
+});
+
+ui.settingsBtn.addEventListener('click', () => {
+  ui.settings.hidden = false;
+  updateFovUi();
+  if (place) {
+    ui.lat.value = place.lat.toFixed(5);
+    ui.lon.value = place.lon.toFixed(5);
+  }
+  ui.diag.textContent = `Orientation: ${orientation.kind} · declination ${orientation.declinationDeg.toFixed(1)}° · ${camera.frame() ? `video ${camera.frame()!.w}×${camera.frame()!.h}` : 'no camera'}`;
+});
+ui.closeSettings.addEventListener('click', () => (ui.settings.hidden = true));
+ui.fov.addEventListener('input', () => {
+  const v = Number(ui.fov.value);
+  lock.setManualFov(v);
+  fovAuto = false;
+  saveFov(v, false);
+  updateFovUi();
+});
+ui.resetLock.addEventListener('click', () => {
+  lock.reset();
+  toast('Sun lock reset; using the raw compass.');
+});
+ui.setPlace.addEventListener('click', () => {
+  const lat = Number(ui.lat.value);
+  const lon = Number(ui.lon.value);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180 || ui.lat.value === '' || ui.lon.value === '') {
+    toast('Enter a latitude (−90…90) and longitude (−180…180).');
+    return;
+  }
+  manualPlace = true;
+  place = { lat, lon, alt: 0, altKnown: false, accuracy: null, source: 'manual' };
+  savePlace(place);
+  onPlaceChanged();
+});
+ui.useGps.addEventListener('click', () => {
+  manualPlace = false;
+  toast('Using GPS when available.');
+});
+
+// ---------- Sun lock: detection ----------
+
+const det = document.createElement('canvas');
+const detCtx = det.getContext('2d', { willReadFrequently: true })!;
+let lum: Uint8Array | undefined;
+
+function detectTick(): void {
+  if (frozen || !place || !camera.active) return;
+  const screenQ = orientation.screenQ();
+  const frame = camera.frame();
+  if (!screenQ || !frame) return;
+  if (orientation.angularSpeed() > 25) return; // video and sensors drift apart while turning
+  const now = new Date();
+  const sun = sunPosition(place, now);
+  if (sun.alt < -0.5) return;
+  const sunDir = dirFromAzAlt(sun.az, sun.alt);
+
+  const q = correctedQ(screenQ, lock.correction);
+  const predicted = project(q, sunDir, frame, lock.fov);
+  if (!predicted) return;
+
+  const L = Math.max(frame.w, frame.h);
+  const k = 240 / L;
+  const w = Math.round(frame.w * k);
+  const h = Math.round(frame.h * k);
+  if (det.width !== w || det.height !== h) {
+    det.width = w;
+    det.height = h;
+  }
+  detCtx.drawImage(video, 0, 0, w, h);
+  lum = luminance(detCtx.getImageData(0, 0, w, h).data, lum);
+
+  const fSmall = (240 / 2) / Math.tan((lock.fov * DEG) / 2);
+  const searchDeg = lock.state() === 'compass' ? 35 : lock.state() === 'locked' ? 4 : 10;
+  const search = fSmall * Math.tan(Math.min(searchDeg, 60) * DEG);
+  const maxBlob = fSmall * Math.tan(6 * DEG);
+  const blob = detectSun(lum, w, h, [predicted[0] * k, predicted[1] * k], search, maxBlob);
+  if (!blob) return;
+
+  lock.add(screenQ, sunDir, [blob.x / k, blob.y / k], frame);
+  if (!fovAuto && lock.fovSd < 1.5) {
+    fovAuto = true;
+    saveFov(lock.fov, true);
+  } else if (fovAuto && lock.fovSd < 1.5) {
+    saveFov(lock.fov, true);
+  }
+}
+setInterval(detectTick, 100);
+
+// ---------- Render loop ----------
+
+function virtualFrame(): Frame {
+  return { w: window.innerWidth, h: window.innerHeight };
+}
+
+function resize(): void {
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(window.innerWidth * dpr);
+  canvas.height = Math.round(window.innerHeight * dpr);
+}
+window.addEventListener('resize', resize);
+resize();
+
+let lastMinute = -1;
+function frameLoop(): void {
+  requestAnimationFrame(frameLoop);
+  const dw = window.innerWidth;
+  const dh = window.innerHeight;
+  const dpr = canvas.width / dw;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, dw, dh);
+
+  if (live) {
+    const now = new Date();
+    if (now.getMinutes() !== lastMinute) {
+      lastMinute = now.getMinutes();
+      const dayChanged = !sameDay(dayOf(now), dayOf(selected));
+      selected = now;
+      syncDateInputs();
+      if (dayChanged) afterDateChange();
+    } else {
+      selected = now;
+    }
+  }
+
+  const frame = frozen?.frame ?? camera.frame() ?? virtualFrame();
+  const cover = coverFit(frame, dw, dh);
+  if (frozen && frozen.image.width) {
+    ctx.drawImage(frozen.image, cover.ox, cover.oy, frame.w * cover.scale, frame.h * cover.scale);
+  } else if (frozen) {
+    ctx.fillStyle = '#1d3d63';
+    ctx.fillRect(0, 0, dw, dh);
+  }
+
+  const screenQ = frozen?.screenQ ?? orientation.screenQ();
+  const state = lock.state();
+  ui.lock.className = `lock ${state}`;
+  ui.lock.textContent =
+    state === 'locked' ? 'Sun lock: locked to the sun' : state === 'corrected' ? 'Sun lock: holding correction' : 'Raw compass (point at the sun to lock)';
+
+  if (!screenQ || !place) {
+    ui.heading.textContent = !place ? 'Waiting for location…' : 'Waiting for orientation…';
+    return;
+  }
+  ensurePaths();
+  const q = correctedQ(screenQ, lock.correction);
+  const view: View = { q, frame, fov: lock.fov, cover, dw, dh };
+
+  const vd = azAltFromDir(viewDir(q));
+  ui.heading.textContent = `Facing ${Math.round(vd.az)}° true · tilt ${vd.alt >= 0 ? '+' : ''}${Math.round(vd.alt)}°`;
+
+  drawCompass(ctx, view);
+  if (paths) {
+    drawPath(ctx, view, paths.june, { color: '#ff8c42', width: 1.5, dash: [6, 5], label: `Jun ${paths.juneDay.d}`, labelAt: 0.3 });
+    drawPath(ctx, view, paths.december, { color: '#7ec8ff', width: 1.5, dash: [6, 5], label: `Dec ${paths.decDay.d}`, labelAt: 0.3 });
+  }
+  if (measuring) {
+    const a = measurePath('A', Number(ui.sliderA.value));
+    if (a) drawPath(ctx, view, a, { color: '#ff5fd2', width: 2.5, label: `A ${fmtDay(dayFromIndex(measureYear(), Number(ui.sliderA.value)))}`, labelAt: 0.2 });
+    if (ui.useB.checked) {
+      const b = measurePath('B', Number(ui.sliderB.value));
+      if (b) drawPath(ctx, view, b, { color: '#5fffe0', width: 2.5, label: `B ${fmtDay(dayFromIndex(measureYear(), Number(ui.sliderB.value)))}`, labelAt: 0.8 });
+    }
+  }
+  if (paths) {
+    const today = sameDay(dayOf(selected), dayOf(new Date()));
+    drawPath(ctx, view, paths.main, { color: '#ffd23f', width: 3, hours: true, label: today ? 'Today' : fmtDay(dayOf(selected)) });
+  }
+  const sun = sunPosition(place, selected);
+  if (sun.alt > -0.8) drawSun(ctx, view, sun.az, sun.alt, state === 'locked');
+}
+
+// ---------- Init ----------
+
+syncDateInputs();
+setupSliders();
+updatePlaceUi();
+updateFovUi();
+orientation.enableDrag(canvas);
+if (place) onPlaceChanged();
+requestAnimationFrame(frameLoop);
+
+// Exposed for debugging in the console.
+(window as unknown as { sunshine: unknown }).sunshine = { orientation, lock, camera, unproject };
