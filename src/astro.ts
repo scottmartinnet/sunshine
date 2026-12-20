@@ -57,23 +57,6 @@ export function sunPath(p: Place, day: Day, stepMin = 10): PathPoint[] {
   return pts;
 }
 
-export interface DayTimes {
-  rise: Date | null;
-  transit: Date | null;
-  set: Date | null;
-}
-
-export function dayTimes(p: Place, day: Day): DayTimes {
-  const obs = observer(p);
-  const start = dayStart(day);
-  const rise = A.SearchRiseSet(A.Body.Sun, obs, +1, start, 1)?.date ?? null;
-  const set = A.SearchRiseSet(A.Body.Sun, obs, -1, start, 1)?.date ?? null;
-  const transit = A.SearchHourAngle(A.Body.Sun, obs, 0, start, +1).time.date;
-  const end = new Date(day.y, day.m, day.d + 1);
-  const inDay = (t: Date | null) => (t && t >= start && t < end ? t : null);
-  return { rise: inDay(rise), transit: inDay(transit), set: inDay(set) };
-}
-
 export function solstices(year: number): { june: Date; december: Date } {
   const s = A.Seasons(year);
   return { june: s.jun_solstice.date, december: s.dec_solstice.date };

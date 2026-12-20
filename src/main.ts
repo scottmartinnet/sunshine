@@ -3,7 +3,6 @@ import {
   PathPoint,
   dayFromIndex,
   dayOf,
-  dayTimes,
   daysInYear,
   declinationTable,
   indexOfDay,
@@ -19,6 +18,7 @@ import { DEG, Quat, azAltFromDir, dirFromAzAlt } from './quat';
 import { View, drawCompass, drawPath, drawSun } from './render';
 import { Fix, Orientation, savePlace, savedPlace, watchLocation } from './sensors';
 import { SunLock, detectSun, luminance } from './sunlock';
+import { FovFromMotion, toGray } from './fovmotion';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -26,8 +26,6 @@ const video = $<HTMLVideoElement>('cam');
 const canvas = $<HTMLCanvasElement>('overlay');
 const ctx = canvas.getContext('2d')!;
 const ui = {
-  place: $('place'),
-  times: $('times'),
   heading: $('heading'),
   lock: $('lock'),
   date: $<HTMLInputElement>('date'),
@@ -65,23 +63,28 @@ const ui = {
 const FOV_KEY = 'sunshine.fov';
 const DEFAULT_FOV = 65; // long-side FOV of a typical phone main camera in video mode
 
-function loadFov(): { fov: number; auto: boolean } {
+type FovSource = 'default' | 'manual' | 'motion';
+
+function loadFov(): { fov: number; source: FovSource } {
   try {
     const v = JSON.parse(localStorage.getItem(FOV_KEY) ?? 'null');
-    if (v && typeof v.fov === 'number') return { fov: v.fov, auto: !!v.auto };
+    if (v && typeof v.fov === 'number' && (v.source === 'manual' || v.source === 'motion')) return { fov: v.fov, source: v.source };
   } catch {
     /* ignore */
   }
-  return { fov: DEFAULT_FOV, auto: false };
+  return { fov: DEFAULT_FOV, source: 'default' };
 }
-function saveFov(fov: number, auto: boolean): void {
-  localStorage.setItem(FOV_KEY, JSON.stringify({ fov, auto }));
+function saveFov(fov: number, source: FovSource): void {
+  localStorage.setItem(FOV_KEY, JSON.stringify({ fov, source }));
 }
 
 const fovSetting = loadFov();
 const orientation = new Orientation();
 const camera = new Camera(video);
 const lock = new SunLock(fovSetting.fov);
+const MEASURED_FOV_SD = 1.5; // degrees: how much the sun lock trusts a motion-measured FOV
+if (fovSetting.source === 'motion') lock.setFovPrior(fovSetting.fov, MEASURED_FOV_SD);
+const fovMotion = new FovFromMotion();
 
 let place: Fix | null = savedPlace();
 let manualPlace = place?.source === 'manual';
@@ -89,7 +92,7 @@ let live = true; // date/time follow the clock
 let selected = new Date();
 let measuring = false;
 let frozen: { image: HTMLCanvasElement; screenQ: Quat; frame: Frame } | null = null;
-let fovAuto = fovSetting.auto;
+let fovSource: FovSource = fovSetting.source;
 
 interface PathSet {
   key: string;
@@ -105,7 +108,6 @@ let declTable: { year: number; table: number[] } | null = null;
 
 // ---------- Helpers ----------
 
-const fmtTime = (t: Date | null) => (t ? t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—');
 const fmtDay = (d: Day) => new Date(d.y, d.m, d.d).toLocaleDateString([], { month: 'short', day: 'numeric' });
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -129,7 +131,6 @@ function ensurePaths(): void {
   const juneDay = dayOf(s.june);
   const decDay = dayOf(s.december);
   paths = { key, main: sunPath(place, day), june: sunPath(place, juneDay), december: sunPath(place, decDay), juneDay, decDay };
-  updateTimes();
 }
 
 function measureYear(): number {
@@ -154,25 +155,6 @@ function measurePath(which: 'A' | 'B', index: number): PathPoint[] | null {
 }
 
 // ---------- UI updates ----------
-
-function updatePlaceUi(): void {
-  if (!place) {
-    ui.place.textContent = 'Location: waiting…';
-    return;
-  }
-  const alt = place.altKnown ? ` · ${Math.round(place.alt)} m` : '';
-  const acc = place.accuracy != null ? ` (±${Math.round(place.accuracy)} m)` : '';
-  const src = place.source === 'gps' ? '' : place.source === 'manual' ? ' · manual' : ' · last known';
-  ui.place.textContent = `${place.lat.toFixed(5)}, ${place.lon.toFixed(5)}${alt}${acc}${src}`;
-}
-
-function updateTimes(): void {
-  if (!place) return;
-  const day = dayOf(selected);
-  const t = dayTimes(place, day);
-  const label = sameDay(day, dayOf(new Date())) ? 'Today' : fmtDay(day);
-  ui.times.textContent = `${label}: ↑ ${fmtTime(t.rise)} · noon ${fmtTime(t.transit)} · ↓ ${fmtTime(t.set)}`;
-}
 
 function syncDateInputs(): void {
   ui.date.value = `${selected.getFullYear()}-${pad(selected.getMonth() + 1)}-${pad(selected.getDate())}`;
@@ -215,11 +197,13 @@ function updateMeasureUi(): void {
 function updateFovUi(): void {
   ui.fov.value = String(lock.fov.toFixed(1));
   ui.fovVal.textContent = `${lock.fov.toFixed(1)}°`;
-  ui.fovNote.textContent = fovAuto
-    ? 'Measured from the sun as the phone moved.'
-    : Number.isFinite(lock.fovSd) && lock.fovSd < 5
-      ? `Measuring from the sun… ±${lock.fovSd.toFixed(1)}°`
-      : 'Default. Measured automatically when the sun is seen at different spots in the frame.';
+  const n = fovMotion.estimates.length;
+  ui.fovNote.textContent =
+    fovSource === 'motion'
+      ? `Measured from camera motion (${n || 'saved'}${n ? ' turns' : ''}).`
+      : fovSource === 'manual'
+        ? 'Set by hand. Measured automatically as you turn the phone between pauses.'
+        : `Default. Measured automatically as you turn the phone between pauses${n ? ` (${n} so far)` : ''}.`;
 }
 
 // ---------- Start / permissions ----------
@@ -277,9 +261,7 @@ document.addEventListener('visibilitychange', () => {
 function onPlaceChanged(): void {
   if (!place) return;
   orientation.setPlace(place);
-  updatePlaceUi();
   ensurePaths();
-  updateTimes();
 }
 
 // ---------- Controls ----------
@@ -308,7 +290,6 @@ let lastYear = selected.getFullYear();
 function afterDateChange(): void {
   syncDateInputs();
   ensurePaths();
-  updateTimes();
   if (selected.getFullYear() !== lastYear) {
     lastYear = selected.getFullYear();
     setupSliders();
@@ -356,8 +337,8 @@ ui.closeSettings.addEventListener('click', () => (ui.settings.hidden = true));
 ui.fov.addEventListener('input', () => {
   const v = Number(ui.fov.value);
   lock.setManualFov(v);
-  fovAuto = false;
-  saveFov(v, false);
+  fovSource = 'manual';
+  saveFov(v, 'manual');
   updateFovUi();
 });
 ui.resetLock.addEventListener('click', () => {
@@ -421,14 +402,43 @@ function detectTick(): void {
   if (!blob) return;
 
   lock.add(screenQ, sunDir, [blob.x / k, blob.y / k], frame);
-  if (!fovAuto && lock.fovSd < 1.5) {
-    fovAuto = true;
-    saveFov(lock.fov, true);
-  } else if (fovAuto && lock.fovSd < 1.5) {
-    saveFov(lock.fov, true);
-  }
 }
 setInterval(detectTick, 100);
+
+// ---------- Field of view from motion ----------
+
+const fovCanvas = document.createElement('canvas');
+const fovCtx = fovCanvas.getContext('2d', { willReadFrequently: true })!;
+
+function grabGray() {
+  const frame = camera.frame();
+  if (!frame) return null;
+  const k = 160 / Math.max(frame.w, frame.h);
+  const w = Math.round(frame.w * k);
+  const h = Math.round(frame.h * k);
+  if (fovCanvas.width !== w || fovCanvas.height !== h) {
+    fovCanvas.width = w;
+    fovCanvas.height = h;
+  }
+  fovCtx.drawImage(video, 0, 0, w, h);
+  return toGray(fovCtx.getImageData(0, 0, w, h).data, w, h);
+}
+
+fovMotion.onEstimate = () => {
+  const fov = fovMotion.fov;
+  if (fov === null || fovMotion.spread > 2 || fovSource === 'manual') return;
+  const first = fovSource !== 'motion';
+  fovSource = 'motion';
+  lock.setFovPrior(fov, MEASURED_FOV_SD);
+  saveFov(fov, 'motion');
+  if (first) toast(`Camera field of view measured: ${fov.toFixed(1)}°`);
+  if (!ui.settings.hidden) updateFovUi();
+};
+
+setInterval(() => {
+  if (frozen || !camera.active) return;
+  fovMotion.tick(performance.now(), orientation.relativeScreenQ(), orientation.relativeSpeed(), grabGray);
+}, 100);
 
 // ---------- Render loop ----------
 
@@ -517,7 +527,6 @@ function frameLoop(): void {
 
 syncDateInputs();
 setupSliders();
-updatePlaceUi();
 updateFovUi();
 orientation.enableDrag(canvas);
 if (place) onPlaceChanged();

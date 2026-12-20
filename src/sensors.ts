@@ -16,6 +16,9 @@ export class Orientation {
   private declination = 0; // degrees, east positive
   private drag = { az: 180, el: 20 };
   private history: { t: number; q: Quat }[] = [];
+  /** Device → arbitrary-yaw frame from the gyroscope alone (no compass), for measuring turns. */
+  private relQ: Quat | null = null;
+  private relHistory: { t: number; q: Quat }[] = [];
   private listeners: (() => void)[] = [];
 
   /** Must be called from a user gesture on iOS. */
@@ -39,6 +42,8 @@ export class Orientation {
     };
     const onRel = (e: DeviceOrientationEvent) => {
       if (e.alpha == null || e.beta == null || e.gamma == null) return;
+      // Android Chrome's plain event and iOS's are gyroscope-based (arbitrary yaw).
+      if (!e.absolute) this.updateRel(fromDeviceEuler(e.alpha, e.beta, e.gamma));
       const ev = e as DeviceOrientationEvent & { webkitCompassHeading?: number; webkitCompassAccuracy?: number };
       if (typeof ev.webkitCompassHeading === 'number') {
         // iOS: alpha is relative to an arbitrary start; webkitCompassHeading gives magnetic heading.
@@ -103,15 +108,27 @@ export class Orientation {
     return mul(trueQ, axisAngle([0, 0, 1], -screenAngle() * DEG));
   }
 
+  /** Screen orientation from the gyroscope alone (arbitrary yaw), or null. Falls back to the absolute one. */
+  relativeScreenQ(): Quat | null {
+    const q = this.relQ ?? this.deviceQ;
+    return q ? mul(q, axisAngle([0, 0, 1], -screenAngle() * DEG)) : null;
+  }
+
+  /** Rotation speed of the gyroscope orientation, degrees per second. */
+  relativeSpeed(): number {
+    return speedOf(this.relQ ? this.relHistory : this.history);
+  }
+
   /** Rotation speed over the last ~150 ms, degrees per second. */
   angularSpeed(): number {
-    const h = this.history;
-    if (h.length < 2) return 0;
-    const now = h[h.length - 1];
-    let old = h[0];
-    for (const s of h) if (now.t - s.t <= 150) { old = s; break; }
-    const dt = (now.t - old.t) / 1000;
-    return dt > 0 ? angleBetween(old.q, now.q) / DEG / dt : 0;
+    return speedOf(this.history);
+  }
+
+  private updateRel(q: Quat): void {
+    this.relQ = q;
+    const t = performance.now();
+    this.relHistory.push({ t, q });
+    while (this.relHistory.length > 2 && t - this.relHistory[0].t > 500) this.relHistory.shift();
   }
 
   private update(q: Quat): void {
@@ -137,6 +154,15 @@ export class Orientation {
   private emit(): void {
     for (const fn of this.listeners) fn();
   }
+}
+
+function speedOf(h: { t: number; q: Quat }[]): number {
+  if (h.length < 2) return 0;
+  const now = h[h.length - 1];
+  let old = h[0];
+  for (const s of h) if (now.t - s.t <= 150) { old = s; break; }
+  const dt = (now.t - old.t) / 1000;
+  return dt > 0 ? angleBetween(old.q, now.q) / DEG / dt : 0;
 }
 
 export function screenAngle(): number {

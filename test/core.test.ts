@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dayTimes, declinationTable, mirrorDay, solstices, sunPath, sunPosition, indexOfDay } from '../src/astro';
+import { declinationTable, mirrorDay, solstices, sunPath, sunPosition, indexOfDay } from '../src/astro';
 import { correctedQ, project, unproject, viewDir } from '../src/camera-model';
 import { DEG, Quat, axisAngle, azAltFromDir, dirFromAzAlt, fromDeviceEuler, mul } from '../src/quat';
 import { SunLock, detectSun } from '../src/sunlock';
@@ -10,14 +10,6 @@ describe('astro', () => {
   it('puts the sun near the zenith at the equator at the March equinox, solar noon', () => {
     const s = sunPosition({ lat: 0, lon: 0, alt: 0 }, new Date(Date.UTC(2024, 2, 20, 12, 7)));
     expect(s.alt).toBeGreaterThan(89);
-  });
-
-  it('finds London midsummer sunrise and sunset', () => {
-    const t = dayTimes({ lat: 51.5074, lon: -0.1278, alt: 0 }, { y: 2025, m: 5, d: 21 });
-    // Published: 04:43 and 21:21 BST = 03:43 and 20:21 UTC.
-    expect(Math.abs(t.rise!.getTime() - Date.UTC(2025, 5, 21, 3, 43))).toBeLessThan(2 * 60000);
-    expect(Math.abs(t.set!.getTime() - Date.UTC(2025, 5, 21, 20, 21))).toBeLessThan(2 * 60000);
-    expect(t.transit!.getUTCHours()).toBe(12);
   });
 
   it('finds the 2025 solstices', () => {

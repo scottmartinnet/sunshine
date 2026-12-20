@@ -109,7 +109,6 @@ export type LockState = 'locked' | 'corrected' | 'compass';
 const SIGMA_PX = 0.004; // detection noise, long-side units (~0.25°)
 const PRIOR_YAW = 45 * DEG;
 const PRIOR_PITCH = 3 * DEG;
-const PRIOR_FOV = 6 * DEG;
 const WINDOW_MS = 30000;
 const MAX_SAMPLES = 120;
 
@@ -126,6 +125,7 @@ export class SunLock {
   fov: number; // degrees, current estimate
   fovSd = Infinity; // degrees, uncertainty of the fitted FOV
   private priorFov: number;
+  private priorFovSd = 6 * DEG;
   private samples: Sample[] = [];
   private lastSeen = -Infinity;
   private everSeen = false;
@@ -137,6 +137,12 @@ export class SunLock {
 
   get correction(): Correction {
     return { yaw: this.yaw, pitch: this.pitch };
+  }
+
+  /** Set the FOV prior; `sdDeg` is how sure we are (small once measured from motion). */
+  setFovPrior(fov: number, sdDeg: number): void {
+    this.priorFovSd = sdDeg * DEG;
+    this.setManualFov(fov);
   }
 
   setManualFov(fov: number): void {
@@ -188,7 +194,7 @@ export class SunLock {
       }
       r.push(((pr[0] - s.u) / SIGMA_PX) * w, ((pr[1] - s.v) / SIGMA_PX) * w);
     });
-    r.push(p[0] / PRIOR_YAW, p[1] / PRIOR_PITCH, (p[2] - this.priorFov * DEG) / PRIOR_FOV);
+    r.push(p[0] / PRIOR_YAW, p[1] / PRIOR_PITCH, (p[2] - this.priorFov * DEG) / this.priorFovSd);
     return r;
   }
 
