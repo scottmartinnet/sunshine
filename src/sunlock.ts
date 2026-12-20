@@ -176,6 +176,35 @@ export class SunLock {
     this.solve();
   }
 
+  /** Internals for a diagnostics file: the fit, its priors, and each sample with its leftover error. */
+  snapshot(now = performance.now()): object {
+    const p = [this.yaw, this.pitch, this.fov * DEG];
+    return {
+      state: this.state(now),
+      yawDeg: this.yaw / DEG,
+      pitchDeg: this.pitch / DEG,
+      fov: this.fov,
+      fovSd: this.fovSd,
+      priorFov: this.priorFov,
+      priorFovSd: this.priorFovSd / DEG,
+      msSinceSeen: this.lastSeen === -Infinity ? null : now - this.lastSeen,
+      samples: this.samples.map((s) => {
+        const pr = this.predict(s, p);
+        return {
+          ageMs: now - s.t,
+          screenQ: s.screenQ,
+          sun: s.sun,
+          u: s.u,
+          v: s.v,
+          aw: s.aw,
+          ah: s.ah,
+          // Fitted minus seen, in long-side units (multiply by the long side for pixels).
+          residual: pr ? [pr[0] - s.u, pr[1] - s.v] : null,
+        };
+      }),
+    };
+  }
+
   private predict(s: Sample, p: number[]): [number, number] | null {
     const c = toCamera(correctedQ(s.screenQ, { yaw: p[0], pitch: p[1] }), s.sun);
     if (c[2] >= -1e-6) return null;

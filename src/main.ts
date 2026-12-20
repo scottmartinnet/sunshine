@@ -95,7 +95,7 @@ let live = true; // date/time follow the clock
 let selected = new Date();
 let measuring = false;
 let useB = false; // second measurement path shown
-let frozen: { image: HTMLCanvasElement; screenQ: Quat; frame: Frame } | null = null;
+let frozen: { image: HTMLCanvasElement; screenQ: Quat; frame: Frame; diag: object } | null = null;
 let fovSource: FovSource = fovSetting.source;
 
 interface PathSet {
@@ -451,7 +451,7 @@ ui.freezeBtn.addEventListener('click', () => {
       toast('No orientation yet; nothing to freeze.');
       return;
     }
-    frozen = { image: image ?? document.createElement('canvas'), screenQ: q, frame };
+    frozen = { image: image ?? document.createElement('canvas'), screenQ: q, frame, diag: collectDiag(q, frame) };
     if (!image) frozen.image.width = 0;
   }
   orientation.dragPaused = !!frozen;
@@ -534,7 +534,10 @@ function detectTick(): void {
 
   const q = correctedQ(screenQ, lock.correction);
   const predicted = project(q, sunDir, frame, lock.fov);
-  if (!predicted) return;
+  if (!predicted) {
+    logDetection({ sunAz: sun.az, sunAlt: sun.alt, predicted: null });
+    return;
+  }
 
   const L = Math.max(frame.w, frame.h);
   const k = 240 / L;
@@ -552,6 +555,16 @@ function detectTick(): void {
   const search = fSmall * Math.tan(Math.min(searchDeg, 60) * DEG);
   const maxBlob = fSmall * Math.tan(6 * DEG);
   const blob = detectSun(lum, w, h, [predicted[0] * k, predicted[1] * k], search, maxBlob);
+  logDetection({
+    sunAz: sun.az,
+    sunAlt: sun.alt,
+    state: lock.state(),
+    speed: orientation.angularSpeed(),
+    frame,
+    predicted,
+    searchPx: search / k,
+    blob: blob && { ...blob, x: blob.x / k, y: blob.y / k, radius: blob.radius / k },
+  });
   if (!blob) return;
 
   lock.add(screenQ, sunDir, [blob.x / k, blob.y / k], frame);
@@ -564,6 +577,13 @@ function detectTick(): void {
   seenSun = { t: performance.now(), screenQ, ray: [bx / fv / n, -by / fv / n, -1 / n] };
 }
 let seenSun: { t: number; screenQ: Quat; ray: Vec3 } | null = null;
+
+// The last few detection attempts, for diagnostics (positions in video-frame pixels).
+const detections: object[] = [];
+function logDetection(d: object): void {
+  detections.push({ t: performance.now(), ...d });
+  if (detections.length > 40) detections.shift();
+}
 setInterval(detectTick, 100);
 
 // ---------- Field of view from motion ----------
@@ -601,6 +621,75 @@ setInterval(() => {
   if (frozen || !camera.active) return;
   fovMotion.tick(performance.now(), orientation.relativeScreenQ(), orientation.relativeSpeed(), grabGray);
 }, 100);
+
+// ---------- Diagnostics file ----------
+
+/** Everything needed to work out afterwards why the overlay and the picture disagree. */
+function collectDiag(screenQ: Quat, frame: Frame): object {
+  const now = performance.now();
+  const sun = place ? sunPosition(place, new Date()) : null;
+  const q = correctedQ(screenQ, lock.correction);
+  return {
+    time: new Date().toISOString(),
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    perfNow: now,
+    place,
+    selected: selected.toISOString(),
+    live,
+    sun,
+    sunPredictedPx: sun ? project(q, dirFromAzAlt(sun.az, sun.alt), frame, lock.fov) : null,
+    frame,
+    display: { w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio },
+    cover: coverFit(frame, window.innerWidth, window.innerHeight),
+    screenQ,
+    correctedQ: q,
+    lock: lock.snapshot(now),
+    orientation: orientation.snapshot(),
+    fov: { value: lock.fov, source: fovSource, motion: { estimates: fovMotion.estimates, stats: fovMotion.stats } },
+    detections: detections.map((d) => ({ ...d, ageMs: now - (d as { t: number }).t })),
+    camera: cameraInfo(),
+  };
+}
+
+function cameraInfo(): object | null {
+  const track = (camera.video.srcObject as MediaStream | null)?.getVideoTracks()[0];
+  if (!track) return null;
+  return { label: track.label, settings: track.getSettings(), capabilities: track.getCapabilities?.() };
+}
+
+async function downloadDiag(): Promise<void> {
+  if (!frozen) {
+    toast('Freeze the view first, then download.');
+    return;
+  }
+  const data = {
+    app: 'sunshine',
+    version,
+    userAgent: navigator.userAgent,
+    ...frozen.diag,
+    zoom: { ...zoom },
+    // The camera picture as captured, and the screen as drawn over it.
+    rawFrame: frozen.image.width ? frozen.image.toDataURL('image/jpeg', 0.92) : null,
+    screen: canvas.toDataURL('image/jpeg', 0.85),
+  };
+  const name = `sunshine-diag-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+  const file = new File([JSON.stringify(data)], name, { type: 'application/json' });
+  const nav = navigator as Navigator & { canShare?: (d: { files: File[] }) => boolean };
+  if (nav.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return;
+    } catch {
+      /* cancelled or refused: fall back to a download */
+    }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+document.getElementById('diagDownload')!.addEventListener('click', () => void downloadDiag());
 
 // ---------- Dragging paths ----------
 

@@ -20,6 +20,38 @@ export class Orientation {
   private relQ: Quat | null = null;
   private relHistory: { t: number; q: Quat }[] = [];
   private listeners: (() => void)[] = [];
+  /** The latest raw event of each kind, for diagnostics. */
+  private lastEvents: Record<string, object> = {};
+
+  private record(type: string, e: DeviceOrientationEvent): void {
+    const ev = e as DeviceOrientationEvent & { webkitCompassHeading?: number; webkitCompassAccuracy?: number };
+    this.lastEvents[type] = {
+      t: performance.now(),
+      alpha: e.alpha,
+      beta: e.beta,
+      gamma: e.gamma,
+      absolute: e.absolute,
+      webkitCompassHeading: ev.webkitCompassHeading,
+      webkitCompassAccuracy: ev.webkitCompassAccuracy,
+    };
+  }
+
+  /** Internals for a diagnostics file. */
+  snapshot(): object {
+    return {
+      kind: this.kind,
+      deviceQ: this.deviceQ,
+      iosOffsetDeg: this.iosOffset ? Math.atan2(this.iosOffset.s, this.iosOffset.c) / DEG : null,
+      declination: this.declination,
+      screenAngle: screenAngle(),
+      screenQ: this.screenQ(),
+      relQ: this.relQ,
+      angularSpeed: this.angularSpeed(),
+      drag: this.drag,
+      now: performance.now(),
+      lastEvents: this.lastEvents,
+    };
+  }
 
   /** Must be called from a user gesture on iOS. */
   async requestPermission(): Promise<boolean> {
@@ -46,11 +78,13 @@ export class Orientation {
     if (this.listening) return;
     this.listening = true;
     const onAbs = (e: DeviceOrientationEvent) => {
+      this.record('deviceorientationabsolute', e);
       if (e.alpha == null || e.beta == null || e.gamma == null) return;
       this.kind = 'absolute';
       this.update(fromDeviceEuler(e.alpha, e.beta, e.gamma));
     };
     const onRel = (e: DeviceOrientationEvent) => {
+      this.record('deviceorientation', e);
       if (e.alpha == null || e.beta == null || e.gamma == null) return;
       // Android Chrome's plain event and iOS's are gyroscope-based (arbitrary yaw).
       if (!e.absolute) this.updateRel(fromDeviceEuler(e.alpha, e.beta, e.gamma));
