@@ -242,12 +242,10 @@ function renderDateChips(el: HTMLElement, value: number, line: 'a' | 'b'): void 
   );
 }
 
-/** Legend text for a measurement path: the date its times are for, then the other. */
-function legendDates(value: number, line: 'a' | 'b'): string {
+/** Legend text for a measurement path: its dates, as before the date picker. */
+function legendDates(value: number): string {
   const names = matchNames(value);
-  if (names.length < 2) return names.length ? `${names[0]} (solstice)` : '';
-  const chosen = Math.min(pick[line], names.length - 1);
-  return `${names[chosen]} (also ${names[1 - chosen]})`;
+  return names.length === 1 ? `${names[0]} (solstice)` : names.join(' · ');
 }
 
 // ---------- UI updates ----------
@@ -1006,14 +1004,14 @@ function frameLoop(): void {
     const a = measurePath(va, pick.a);
     if (a) {
       drawPath(ctx, view, a, { color: COLORS.a, width: 2.5, hours: true, riseSet: true, hourPriority: 40 }, labels);
-      legend.push({ color: COLORS.a, text: `A · ${legendDates(va, 'a')}` });
+      legend.push({ color: COLORS.a, text: `A · ${legendDates(va)}` });
     }
     if (useB) {
       const vb = Number(ui.sliderB.value);
       const b = measurePath(vb, pick.b);
       if (b) {
         drawPath(ctx, view, b, { color: COLORS.b, width: 2.5, hours: true, riseSet: true, hourPriority: 40 }, labels);
-        legend.push({ color: COLORS.b, text: `B · ${legendDates(vb, 'b')}` });
+        legend.push({ color: COLORS.b, text: `B · ${legendDates(vb)}` });
       }
     }
   }
