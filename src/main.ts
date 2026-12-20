@@ -311,11 +311,8 @@ async function begin(fromTap: boolean): Promise<void> {
 
   if (!started) {
     started = true;
-    try {
-      await camera.start();
-    } catch {
-      problems.push('No camera: paths are drawn over a plain sky.');
-    }
+    // Don't wait for the camera: an unanswered or denied prompt must not hold the Start screen.
+    camera.start().catch(() => toast('No camera: paths are drawn over a plain sky.', 6000));
     watchLocation(
       (f) => {
         place = f;
