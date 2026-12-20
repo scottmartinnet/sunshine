@@ -292,3 +292,11 @@ small {
   font-family: ui-monospace, monospace;
   font-size: 11px;
 }
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sheet:not(.debug-on) .debug {
+  display: none;
+}

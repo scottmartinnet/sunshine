@@ -62,8 +62,8 @@
         <label for="fov">Camera field of view: <b id="fovVal"></b></label>
         <input id="fov" type="range" min="30" max="110" step="0.5" />
         <small id="fovNote"></small>
-        <small id="fovTurns"></small>
-        <small id="fovDiag" class="diag"></small>
+        <small id="fovTurns" class="debug"></small>
+        <small id="fovDiag" class="diag debug"></small>
         <button id="fovAuto" class="small">Auto</button>
       </div>
       <button id="resetLock">Reset sun lock</button>
@@ -78,7 +78,8 @@
           <button id="useGps" class="small">Use GPS</button>
         </div>
       </div>
-      <small id="diag"></small>
+      <label class="check"><input id="debugToggle" type="checkbox" /> Show diagnostics</label>
+      <small id="diag" class="debug"></small>
       <button id="closeSettings">Close</button>
     </div>
 

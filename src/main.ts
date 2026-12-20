@@ -294,7 +294,7 @@ function updateFovDiag(): void {
     `turn too small ${st.turnTooSmall} / too big ${st.turnTooBig} (last ${st.lastTurn.toFixed(0)}°) · no match ${st.noMatch} · used ${st.accepted}${match}`;
 }
 setInterval(() => {
-  if (!ui.settings.hidden) updateFovDiag();
+  if (!ui.settings.hidden && ui.settings.classList.contains('debug-on')) updateFovDiag();
 }, 250);
 
 // ---------- Start / permissions ----------
@@ -430,6 +430,15 @@ ui.settingsBtn.addEventListener('click', () => {
     ui.lon.value = place.lon.toFixed(5);
   }
   ui.diag.textContent = `Orientation: ${orientation.kind} · declination ${orientation.declinationDeg.toFixed(1)}° · ${camera.frame() ? `video ${camera.frame()!.w}×${camera.frame()!.h}` : 'no camera'}`;
+});
+// Diagnostics in Settings are off unless asked for; the choice is remembered.
+const DEBUG_KEY = 'sunshine.debug';
+const debugToggle = document.getElementById('debugToggle') as HTMLInputElement;
+debugToggle.checked = localStorage.getItem(DEBUG_KEY) === '1';
+ui.settings.classList.toggle('debug-on', debugToggle.checked);
+debugToggle.addEventListener('change', () => {
+  ui.settings.classList.toggle('debug-on', debugToggle.checked);
+  localStorage.setItem(DEBUG_KEY, debugToggle.checked ? '1' : '0');
 });
 ui.closeSettings.addEventListener('click', () => (ui.settings.hidden = true));
 ui.fov.addEventListener('input', () => {
