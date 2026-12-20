@@ -320,3 +320,27 @@ small {
 .about #closeAbout {
   align-self: stretch;
 }
+
+/* Wide screens: keep panels phone-sized instead of stretching buttons across the window. */
+@media (min-width: 640px) {
+  #bottom {
+    left: 50%;
+    right: auto;
+    width: 460px;
+    transform: translateX(-50%);
+  }
+  #info {
+    right: auto;
+    min-width: 300px;
+    max-width: 560px;
+  }
+  .sheet {
+    left: 50%;
+    right: auto;
+    width: 440px;
+    transform: translate(-50%, -50%);
+  }
+  #toast {
+    max-width: 420px;
+  }
+}
