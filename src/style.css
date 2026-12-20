@@ -303,3 +303,20 @@ small {
 .sheet:not(.debug-on) .debug {
   display: none;
 }
+
+.about {
+  align-items: center;
+  text-align: center;
+}
+.about img {
+  border-radius: 16px;
+}
+.about p {
+  margin: 0;
+}
+.about a {
+  color: #ffd23f;
+}
+.about #closeAbout {
+  align-self: stretch;
+}

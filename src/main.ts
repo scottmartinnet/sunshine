@@ -1,3 +1,4 @@
+import { version } from '../package.json';
 import {
   Day,
   PathPoint,
@@ -468,6 +469,13 @@ debugToggle.addEventListener('change', () => {
   localStorage.setItem(DEBUG_KEY, debugToggle.checked ? '1' : '0');
 });
 ui.closeSettings.addEventListener('click', () => (ui.settings.hidden = true));
+const about = document.getElementById('about')!;
+document.getElementById('version')!.textContent = version;
+document.getElementById('aboutBtn')!.addEventListener('click', () => {
+  ui.settings.hidden = true;
+  about.hidden = false;
+});
+document.getElementById('closeAbout')!.addEventListener('click', () => (about.hidden = true));
 ui.fov.addEventListener('input', () => {
   const v = Number(ui.fov.value);
   lock.setManualFov(v);
