@@ -65,9 +65,8 @@ Location comes from GPS and is used only on the phone; nothing is sent anywhere.
 
 A static web page (TypeScript, Vite), no server.
 
-- Sun positions from [astronomy-engine](https://github.com/cosinekitty/astronomy);
-  magnetic declination (magnetic → true north) from the World Magnetic Model via
-  [geomagnetism](https://github.com/naturalatlas/geomagnetism).
+- Sun positions are computed on the phone; magnetic declination (magnetic → true
+  north) comes from the World Magnetic Model.
 - The camera is a pinhole model driven by the browser's device-orientation events,
   with heading and tilt corrections fitted by least squares from sun sightings.
 - The field of view is found by searching for the value that best aligns two rest
