@@ -241,15 +241,15 @@ export function drawPath(ctx: CanvasRenderingContext2D, v: View, pts: PathPoint[
         ctx.arc(q[0], q[1], r, 0, Math.PI * 2);
         labels.add({
           text: String(p.hour),
-          size: 12,
-          weight: 600,
+          size: 16,
+          weight: 700,
           color: s.color,
           alpha: up ? 1 : 0.7,
           pill: false,
           priority: (s.hourPriority ?? 50) - (up ? 0 : 5),
           at: [
-            [q[0], q[1] - 13],
-            [q[0], q[1] + 14],
+            [q[0], q[1] - 16],
+            [q[0], q[1] + 17],
           ],
         });
         labels.reserve({ x0: q[0] - r - 1, y0: q[1] - r - 1, x1: q[0] + r + 1, y1: q[1] + r + 1 });
