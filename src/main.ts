@@ -15,7 +15,7 @@ import {
 import { Camera } from './camera';
 import { Frame, correctedQ, coverFit, project, unproject, viewDir } from './camera-model';
 import { DEG, Quat, azAltFromDir, dirFromAzAlt } from './quat';
-import { View, drawCompass, drawPath, drawSun } from './render';
+import { Labels, View, drawCompass, drawPath, drawSun } from './render';
 import { Fix, Orientation, savePlace, savedPlace, watchLocation } from './sensors';
 import { SunLock, detectSun, luminance } from './sunlock';
 import { FovFromMotion, toGray } from './fovmotion';
@@ -511,25 +511,40 @@ function frameLoop(): void {
   const vd = azAltFromDir(viewDir(q));
   ui.heading.textContent = `Facing ${Math.round(vd.az)}° true · tilt ${vd.alt >= 0 ? '+' : ''}${Math.round(vd.alt)}°`;
 
-  drawCompass(ctx, view);
+  const labels = new Labels();
+  for (const el of [document.getElementById('info'), document.getElementById('bottom')]) {
+    const r = el?.getBoundingClientRect();
+    if (r && r.width) labels.reserve({ x0: r.left - 4, y0: r.top - 4, x1: r.right + 4, y1: r.bottom + 4 });
+  }
+
+  drawCompass(ctx, view, labels);
+  const mainDay = dayOf(selected);
+  const today = sameDay(mainDay, dayOf(new Date()));
+  let mainLabel = today ? 'Today' : fmtDay(mainDay);
   if (paths) {
-    drawPath(ctx, view, paths.june, { color: '#ff8c42', width: 1.5, dash: [6, 5], label: `Jun ${paths.juneDay.d}`, labelAt: 0.3 });
-    drawPath(ctx, view, paths.december, { color: '#7ec8ff', width: 1.5, dash: [6, 5], label: `Dec ${paths.decDay.d}`, labelAt: 0.3 });
+    // Within a few days of a solstice the paths coincide: draw one line with a combined label.
+    const near = (d: Day) => Math.abs(new Date(d.y, d.m, d.d).getTime() - new Date(mainDay.y, mainDay.m, mainDay.d).getTime()) <= 3 * 86400000;
+    const solstice = { color: '', width: 1.5, dash: [7, 6], labelAt: 0.25, priority: 70 };
+    if (near(paths.juneDay)) mainLabel += ` ≈ Jun ${paths.juneDay.d}`;
+    else drawPath(ctx, view, paths.june, { ...solstice, color: '#ff9d5c', label: `Jun ${paths.juneDay.d}` }, labels);
+    if (near(paths.decDay)) mainLabel += ` ≈ Dec ${paths.decDay.d}`;
+    else drawPath(ctx, view, paths.december, { ...solstice, color: '#8fd0ff', label: `Dec ${paths.decDay.d}` }, labels);
   }
   if (measuring) {
-    const a = measurePath('A', Number(ui.sliderA.value));
-    if (a) drawPath(ctx, view, a, { color: '#ff5fd2', width: 2.5, label: `A ${fmtDay(dayFromIndex(measureYear(), Number(ui.sliderA.value)))}`, labelAt: 0.2 });
+    const y = measureYear();
+    const ia = Number(ui.sliderA.value);
+    const a = measurePath('A', ia);
+    if (a) drawPath(ctx, view, a, { color: '#ff6ad5', width: 2.5, label: `A · ${fmtDay(dayFromIndex(y, ia))}`, labelAt: 0.2, priority: 90 }, labels);
     if (ui.useB.checked) {
-      const b = measurePath('B', Number(ui.sliderB.value));
-      if (b) drawPath(ctx, view, b, { color: '#5fffe0', width: 2.5, label: `B ${fmtDay(dayFromIndex(measureYear(), Number(ui.sliderB.value)))}`, labelAt: 0.8 });
+      const ib = Number(ui.sliderB.value);
+      const b = measurePath('B', ib);
+      if (b) drawPath(ctx, view, b, { color: '#5fffe0', width: 2.5, label: `B · ${fmtDay(dayFromIndex(y, ib))}`, labelAt: 0.8, priority: 90 }, labels);
     }
   }
-  if (paths) {
-    const today = sameDay(dayOf(selected), dayOf(new Date()));
-    drawPath(ctx, view, paths.main, { color: '#ffd23f', width: 3, hours: true, label: today ? 'Today' : fmtDay(dayOf(selected)) });
-  }
+  if (paths) drawPath(ctx, view, paths.main, { color: '#ffd23f', width: 3, hours: true, label: mainLabel, priority: 100 }, labels);
   const sun = sunAt(place, selected);
-  if (sun.alt > -0.8) drawSun(ctx, view, sun.az, sun.alt, state === 'locked');
+  if (sun.alt > -0.8) drawSun(ctx, view, sun.az, sun.alt, state === 'locked', labels);
+  labels.draw(ctx, view);
 }
 
 // ---------- Init ----------

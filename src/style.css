@@ -122,13 +122,13 @@ button.on {
   font-size: 13px;
 }
 .tag.a {
-  color: #ff5fd2;
+  color: #ff6ad5;
 }
 .tag.b {
   color: #5fffe0;
 }
 #sliderA {
-  accent-color: #ff5fd2;
+  accent-color: #ff6ad5;
 }
 #sliderB {
   accent-color: #5fffe0;

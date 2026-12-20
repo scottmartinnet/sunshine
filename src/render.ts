@@ -13,11 +13,11 @@ export interface View {
 
 const NEAR = 0.02;
 const HALO = 'rgba(0,0,0,0.55)';
+const FONT = 'system-ui, -apple-system, sans-serif';
 
 // Dark outlines instead of shadowBlur: blurred shadows on a full-screen canvas, every frame,
 // cost far more than drawing each line twice.
 
-/** Stroke the current path with a dark outline under it. */
 function haloStroke(ctx: CanvasRenderingContext2D, color: string, width: number): void {
   ctx.strokeStyle = HALO;
   ctx.lineWidth = width + 2.5;
@@ -25,14 +25,6 @@ function haloStroke(ctx: CanvasRenderingContext2D, color: string, width: number)
   ctx.strokeStyle = color;
   ctx.lineWidth = width;
   ctx.stroke();
-}
-
-function haloText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number): void {
-  ctx.lineJoin = 'round';
-  ctx.strokeStyle = HALO;
-  ctx.lineWidth = 3;
-  ctx.strokeText(text, x, y);
-  ctx.fillText(text, x, y);
 }
 
 /** World direction → camera coordinates. */
@@ -63,10 +55,8 @@ function polyline(ctx: CanvasRenderingContext2D, v: View, dirs: Vec3[]): void {
       const pIn = prev[2] <= -NEAR;
       const cIn = c[2] <= -NEAR;
       if (pIn || cIn) {
-        let a = prev;
-        let b = c;
-        if (!pIn) a = clip(prev, c);
-        if (!cIn) b = clip(prev, c);
+        const a = pIn ? prev : clip(prev, c);
+        const b = cIn ? c : clip(prev, c);
         const pa = toDisplay(v, a);
         const pb = toDisplay(v, b);
         if (!pen || !pIn) ctx.moveTo(pa[0], pa[1]);
@@ -85,21 +75,138 @@ function clip(a: Vec3, b: Vec3): Vec3 {
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, -NEAR];
 }
 
+// ---------- Labels ----------
+
+export interface Box {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+interface LabelReq {
+  text: string;
+  size: number;
+  weight: number;
+  color: string;
+  pill: boolean;
+  priority: number;
+  /** Candidate centre positions, best first. */
+  at: [number, number][];
+}
+
+/**
+ * Collects labels while lines are drawn, then places them all on top, best candidate
+ * first, skipping spots that overlap placed labels or reserved areas (panels, the sun
+ * marker). High-priority labels are placed even if every spot overlaps.
+ */
+export class Labels {
+  private reqs: LabelReq[] = [];
+  private reserved: Box[] = [];
+
+  reserve(b: Box): void {
+    this.reserved.push(b);
+  }
+
+  add(r: LabelReq): void {
+    if (r.at.length) this.reqs.push(r);
+  }
+
+  draw(ctx: CanvasRenderingContext2D, v: View): void {
+    const placed: Box[] = [...this.reserved];
+    const order = this.reqs.slice().sort((a, b) => b.priority - a.priority);
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    for (const r of order) {
+      ctx.font = `${r.weight} ${r.size}px ${FONT}`;
+      const tw = ctx.measureText(r.text).width;
+      const padX = r.pill ? 7 : 2;
+      const padY = r.pill ? 4 : 1;
+      const w = tw + padX * 2;
+      const h = r.size + padY * 2;
+      const boxAt = ([x, y]: [number, number]): Box => ({ x0: x - w / 2, y0: y - h / 2, x1: x + w / 2, y1: y + h / 2 });
+      const onScreen = (b: Box) => b.x0 >= 4 && b.y0 >= 4 && b.x1 <= v.dw - 4 && b.y1 <= v.dh - 4;
+      let spot: Box | null = null;
+      for (const p of r.at) {
+        const b = boxAt(p);
+        if (onScreen(b) && !placed.some((o) => overlaps(b, o))) {
+          spot = b;
+          break;
+        }
+      }
+      if (!spot && r.priority >= 90) spot = r.at.map(boxAt).find(onScreen) ?? null;
+      if (!spot) continue;
+      placed.push(spot);
+      const cx = (spot.x0 + spot.x1) / 2;
+      const cy = (spot.y0 + spot.y1) / 2;
+      if (r.pill) {
+        ctx.fillStyle = 'rgba(0,0,0,0.6)';
+        roundRect(ctx, spot.x0, spot.y0, w, h, h / 2);
+        ctx.fill();
+        ctx.strokeStyle = r.color;
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+        ctx.fillStyle = r.color;
+        ctx.fillText(r.text, cx, cy + 0.5);
+      } else {
+        ctx.strokeStyle = HALO;
+        ctx.lineWidth = 3;
+        ctx.strokeText(r.text, cx, cy);
+        ctx.fillStyle = r.color;
+        ctx.fillText(r.text, cx, cy);
+      }
+    }
+    ctx.restore();
+  }
+}
+
+function overlaps(a: Box, b: Box): boolean {
+  return a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+}
+
+function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+// ---------- Paths ----------
+
 export interface PathStyle {
   color: string;
   width: number;
   dash?: number[];
   hours?: boolean;
   label?: string;
-  /** Where along the visible part of the path to put the label, 0–1 (default: the highest point). */
+  /** Where along the visible part of the path to prefer the label, 0–1 (default: the highest point). */
   labelAt?: number;
+  priority: number;
 }
 
-/** A sun path: the part above the horizon, with optional hour ticks and a label. */
-export function drawPath(ctx: CanvasRenderingContext2D, v: View, pts: PathPoint[], s: PathStyle): void {
+const hour12 = (() => {
+  try {
+    const hc = new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hourCycle;
+    return hc === 'h11' || hc === 'h12';
+  } catch {
+    return false;
+  }
+})();
+
+function hourText(h: number): string {
+  return hour12 ? String(h % 12 || 12) : String(h);
+}
+
+/** A sun path: the part above the horizon, with optional hour dots; labels go to `labels`. */
+export function drawPath(ctx: CanvasRenderingContext2D, v: View, pts: PathPoint[], s: PathStyle, labels: Labels): void {
   ctx.save();
-  ctx.fillStyle = s.color;
   ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
   ctx.setLineDash(s.dash ?? []);
 
   // Split into runs above the horizon.
@@ -120,44 +227,66 @@ export function drawPath(ctx: CanvasRenderingContext2D, v: View, pts: PathPoint[
   ctx.beginPath();
   for (const r of runs) polyline(ctx, v, r);
   haloStroke(ctx, s.color, s.width);
-
   ctx.setLineDash([]);
+
   if (s.hours) {
-    ctx.font = '600 12px system-ui, sans-serif';
-    ctx.textAlign = 'center';
+    ctx.beginPath();
+    const r = s.width + 1.5;
     for (const p of pts) {
       if (p.hour === null || p.alt < 0) continue;
       const q = displayPoint(v, dirFromAzAlt(p.az, p.alt));
-      if (!q) continue;
-      ctx.beginPath();
-      ctx.arc(q[0], q[1], s.width + 1.5, 0, Math.PI * 2);
-      ctx.strokeStyle = HALO;
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.fill();
-      haloText(ctx, String(p.hour), q[0], q[1] - 9);
+      if (!q || q[0] < -20 || q[0] > v.dw + 20 || q[1] < -20 || q[1] > v.dh + 20) continue;
+      ctx.moveTo(q[0] + r, q[1]);
+      ctx.arc(q[0], q[1], r, 0, Math.PI * 2);
+      labels.add({
+        text: hourText(p.hour),
+        size: 12,
+        weight: 600,
+        color: s.color,
+        pill: false,
+        priority: 50,
+        at: [
+          [q[0], q[1] - 13],
+          [q[0], q[1] + 14],
+        ],
+      });
+      labels.reserve({ x0: q[0] - r - 1, y0: q[1] - r - 1, x1: q[0] + r + 1, y1: q[1] + r + 1 });
     }
+    ctx.strokeStyle = HALO;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = s.color;
+    ctx.fill();
   }
+  ctx.restore();
+
   if (s.label) {
     const visible: { q: [number, number]; alt: number }[] = [];
     for (const p of pts) {
       if (p.alt < 0) continue;
       const q = displayPoint(v, dirFromAzAlt(p.az, p.alt));
-      if (q && q[0] > 30 && q[0] < v.dw - 30 && q[1] > 30 && q[1] < v.dh - 30) visible.push({ q, alt: p.alt });
+      if (q && q[0] > 0 && q[0] < v.dw && q[1] > 0 && q[1] < v.dh) visible.push({ q, alt: p.alt });
     }
     if (visible.length) {
-      let best = visible[0];
+      let start = 0;
       if (s.labelAt === undefined) {
-        for (const p of visible) if (p.alt > best.alt) best = p;
+        for (let i = 1; i < visible.length; i++) if (visible[i].alt > visible[start].alt) start = i;
       } else {
-        best = visible[Math.min(visible.length - 1, Math.floor(s.labelAt * visible.length))];
+        start = Math.min(visible.length - 1, Math.floor(s.labelAt * visible.length));
       }
-      ctx.font = '700 13px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      haloText(ctx, s.label, best.q[0], best.q[1] - 12);
+      // Candidates: the preferred point, then stepping outward along the path; above, then below.
+      const at: [number, number][] = [];
+      const step = Math.max(1, Math.round(visible.length / 14));
+      for (let k = 0; k < visible.length; k += step) {
+        for (const i of k ? [start + k, start - k] : [start]) {
+          if (i < 0 || i >= visible.length) continue;
+          const [x, y] = visible[i].q;
+          at.push([x, y - 16], [x, y + 17]);
+        }
+      }
+      labels.add({ text: s.label, size: 12, weight: 700, color: s.color, pill: true, priority: s.priority, at });
     }
   }
-  ctx.restore();
 }
 
 function horizonCross(a: PathPoint, b: PathPoint): Vec3 {
@@ -169,52 +298,51 @@ function horizonCross(a: PathPoint, b: PathPoint): Vec3 {
 }
 
 /** Horizon line with compass ticks and labels (true north). */
-export function drawCompass(ctx: CanvasRenderingContext2D, v: View): void {
+export function drawCompass(ctx: CanvasRenderingContext2D, v: View, labels: Labels): void {
   ctx.save();
-  const line = 'rgba(255,255,255,0.6)';
-  ctx.fillStyle = 'rgba(255,255,255,0.9)';
+  ctx.lineCap = 'round';
   const ring: Vec3[] = [];
   for (let az = 0; az <= 360; az += 2) ring.push(dirFromAzAlt(az, 0));
   ctx.beginPath();
   polyline(ctx, v, ring);
-  // Ticks go into the same path, so the whole compass is two strokes.
-  const labels: { text: string; x: number; y: number; name: boolean }[] = [];
-
   const names: Record<number, string> = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' };
-  ctx.textAlign = 'center';
-  for (let az = 0; az < 360; az += 10) {
+  for (let az = 0; az < 360; az += 5) {
+    const major = az % 45 === 0;
+    const len = major ? 2.2 : az % 15 === 0 ? 1.3 : 0.6;
     const a = displayPoint(v, dirFromAzAlt(az, 0));
-    const b = displayPoint(v, dirFromAzAlt(az, az % 30 === 0 ? 2 : 1));
-    if (!a || !b) continue;
+    const b = displayPoint(v, dirFromAzAlt(az, len));
+    if (!a || !b || a[0] < -10 || a[0] > v.dw + 10) continue;
     ctx.moveTo(a[0], a[1]);
     ctx.lineTo(b[0], b[1]);
     const name = names[az];
-    if (name || az % 30 === 0) labels.push({ text: name ?? String(az), x: a[0], y: a[1] + (name ? 20 : 16), name: !!name });
+    if (name) {
+      labels.add({ text: name, size: 15, weight: 700, color: '#fff', pill: false, priority: 60, at: [[a[0], a[1] + 15], [a[0], b[1] - 12]] });
+    } else if (az % 15 === 0) {
+      labels.add({ text: `${az}°`, size: 10, weight: 500, color: 'rgba(255,255,255,0.85)', pill: false, priority: 20, at: [[a[0], a[1] + 12]] });
+    }
   }
-  haloStroke(ctx, line, 1.5);
-  for (const l of labels) {
-    ctx.font = l.name ? '700 15px system-ui, sans-serif' : '11px system-ui, sans-serif';
-    haloText(ctx, l.text, l.x, l.y);
-  }
+  haloStroke(ctx, 'rgba(255,255,255,0.7)', 1.25);
   ctx.restore();
 }
 
-/** The sun marker, or an arrow at the screen edge pointing toward it. */
-export function drawSun(ctx: CanvasRenderingContext2D, v: View, az: number, alt: number, locked: boolean): void {
+/** The sun marker, or an arrow at the screen edge pointing toward it. Reserves its area from labels. */
+export function drawSun(ctx: CanvasRenderingContext2D, v: View, az: number, alt: number, locked: boolean, labels: Labels): void {
   const d = dirFromAzAlt(az, alt);
   const p = displayPoint(v, d);
+  const color = locked ? '#6dff8a' : '#ffd23f';
   ctx.save();
+  ctx.lineCap = 'round';
   const inside = p && p[0] >= 0 && p[0] <= v.dw && p[1] >= 0 && p[1] <= v.dh;
   if (p && inside) {
     ctx.beginPath();
-    ctx.arc(p[0], p[1], 16, 0, Math.PI * 2);
+    ctx.arc(p[0], p[1], 14, 0, Math.PI * 2);
     for (let i = 0; i < 8; i++) {
-      const a = (i * Math.PI) / 4;
-      ctx.moveTo(p[0] + Math.cos(a) * 21, p[1] + Math.sin(a) * 21);
-      ctx.lineTo(p[0] + Math.cos(a) * 28, p[1] + Math.sin(a) * 28);
+      const a = (i * Math.PI) / 4 + Math.PI / 8;
+      ctx.moveTo(p[0] + Math.cos(a) * 19, p[1] + Math.sin(a) * 19);
+      ctx.lineTo(p[0] + Math.cos(a) * 25, p[1] + Math.sin(a) * 25);
     }
-    ctx.lineCap = 'round';
-    haloStroke(ctx, locked ? '#6dff8a' : '#ffd23f', 3);
+    haloStroke(ctx, color, 2.5);
+    labels.reserve({ x0: p[0] - 27, y0: p[1] - 27, x1: p[0] + 27, y1: p[1] + 27 });
   } else {
     // Direction toward the sun in screen space.
     const c = cam(v, d);
@@ -225,24 +353,23 @@ export function drawSun(ctx: CanvasRenderingContext2D, v: View, az: number, alt:
     dy /= n;
     const cx = v.dw / 2;
     const cy = v.dh / 2;
-    const m = 36;
+    const m = 40;
     const k = Math.min(Math.abs((cx - m) / (dx || 1e-9)), Math.abs((cy - m) / (dy || 1e-9)));
     const x = cx + dx * k;
     const y = cy + dy * k;
     const ang = Math.atan2(dy, dx);
-    ctx.fillStyle = '#ffd23f';
     ctx.beginPath();
-    ctx.moveTo(x + Math.cos(ang) * 16, y + Math.sin(ang) * 16);
-    ctx.lineTo(x + Math.cos(ang + 2.5) * 12, y + Math.sin(ang + 2.5) * 12);
-    ctx.lineTo(x + Math.cos(ang - 2.5) * 12, y + Math.sin(ang - 2.5) * 12);
+    ctx.moveTo(x + Math.cos(ang) * 14, y + Math.sin(ang) * 14);
+    ctx.lineTo(x + Math.cos(ang + 2.4) * 11, y + Math.sin(ang + 2.4) * 11);
+    ctx.lineTo(x + Math.cos(ang - 2.4) * 11, y + Math.sin(ang - 2.4) * 11);
     ctx.closePath();
     ctx.strokeStyle = HALO;
     ctx.lineWidth = 2.5;
+    ctx.lineJoin = 'round';
     ctx.stroke();
+    ctx.fillStyle = color;
     ctx.fill();
-    ctx.font = '600 11px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    haloText(ctx, 'sun', x - Math.cos(ang) * 14, y - Math.sin(ang) * 14 + 4);
+    labels.add({ text: 'sun', size: 11, weight: 700, color, pill: false, priority: 95, at: [[x - Math.cos(ang) * 22, y - Math.sin(ang) * 22]] });
   }
   ctx.restore();
 }
