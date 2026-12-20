@@ -1,18 +1,90 @@
 # sunshine
 
-A mobile web page that draws the sun's path over the live camera view: today's path,
-the solstices, any chosen date, and a measurement mode for finding the dates the sun
-reaches a point in the scene. See [FEATURES.md](FEATURES.md).
+See the sun's path through your phone's camera. sunshine draws where the sun goes
+across your sky — today, on the longest and shortest days, or on any date you pick —
+over the live camera view, so you can see when sunlight will reach a window, a garden
+bed or a solar panel.
 
-Open it on a phone over HTTPS and tap Start (it asks for camera, motion and location).
+**Open it on your phone: <https://sunshine.scottmartin.net>**
+
+It runs in the browser; there is nothing to install. Tap **Start** and allow camera,
+motion and location access.
+
+## What you see
+
+- **Today's sun path** around the full 24 hours, with a dot and number on each hour
+  (24-hour clock). The part below the horizon is faded.
+- **The sun itself**, wherever it is — also at night, below the horizon. When it's off
+  screen, an arrow at the edge points to it.
+- **The solstice paths** (dashed): the longest and shortest days, the outer limits of
+  where the sun ever goes at your location.
+- **A compass horizon** with true-north directions and degree marks.
+- **A legend** at the top naming each line by colour.
+
+Pick another date or time at the bottom to see that day's path instead; **Now** returns
+to the present. Hour marks use the clock time in effect on that date, daylight saving
+included.
+
+## Measuring dates
+
+**Measure** answers questions like *"on what date does the morning sun stop shining in
+my face through this window?"*
+
+- Slide **A** until its path touches the point you care about (the edge of the window,
+  a roofline). The slider moves the path evenly between its two extremes, the December
+  and June solstices.
+- Every path happens on two dates a year, one on each side of the June solstice; both
+  are shown.
+- Tap **+ B** for a second path. The dates when the sun's path lies between A and B are
+  shown as one or two date windows, e.g. *Mar 8 – Apr 20 and Aug 22 – Oct 4*.
+- **Freeze** holds the current camera picture and direction, so you can put the phone
+  down and adjust the sliders.
+
+## Accuracy
+
+Phone compasses are often off by 10° or more, especially indoors near metal and wiring.
+sunshine corrects for this automatically:
+
+- **Sun lock.** When the sun is in the camera view, image analysis finds it and aligns
+  the drawing to it. A white circle marks where the camera sees the sun; when everything
+  is right, it rings the drawn sun. The correction stays after the sun leaves the view.
+  The sun icon at the top shows the state — grey: compass only; yellow: locked. Tap it
+  for an explanation.
+- **Camera field of view.** Browsers don't report how wide the camera sees, so sunshine
+  measures it: whenever you pause, turn the phone a little (5–25°) and pause again, the
+  two still frames are compared with the gyroscope's measured turn. After a few turns
+  that agree, the value is used and remembered. You can also set it by hand in
+  Settings (⚙); **Auto** goes back to measuring.
+
+Settings also has **Show diagnostics** for the details behind both.
+
+Location comes from GPS and is used only on the phone; nothing is sent anywhere.
+
+## How it works
+
+A static web page (TypeScript, Vite), no server.
+
+- Sun positions from [astronomy-engine](https://github.com/cosinekitty/astronomy);
+  magnetic declination (magnetic → true north) from the World Magnetic Model via
+  [geomagnetism](https://github.com/naturalatlas/geomagnetism).
+- The camera is a pinhole model driven by the browser's device-orientation events,
+  with heading and tilt corrections fitted by least squares from sun sightings.
+- The field of view is found by searching for the value that best aligns two rest
+  frames related by the gyroscope's rotation (normalised cross-correlation).
+- Camera, motion sensors and location need HTTPS.
 
 ## Development
 
 ```sh
 npm install
-npm run dev      # http://localhost:5173 (phones need HTTPS: use a tunnel or local certificate)
+npm run dev      # http://localhost:5173 — phones need HTTPS: use a tunnel or local certificate
 npm test
 npm run build
 ```
 
-Pushing to `main` deploys to GitHub Pages.
+Without motion sensors (e.g. on a laptop) you can drag the view to look around.
+Pushing to `main` runs the tests and deploys to GitHub Pages.
+
+## License
+
+[MIT](LICENSE)
