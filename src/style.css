@@ -241,3 +241,6 @@ small {
   border-top-style: dashed;
   border-top-width: 2px;
 }
+#heading:empty {
+  display: none;
+}

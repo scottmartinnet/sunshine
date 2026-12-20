@@ -13,8 +13,8 @@ import {
   sunPosition,
 } from './astro';
 import { Camera } from './camera';
-import { Frame, correctedQ, coverFit, project, unproject, viewDir } from './camera-model';
-import { DEG, Quat, azAltFromDir, dirFromAzAlt } from './quat';
+import { Frame, correctedQ, coverFit, project, unproject } from './camera-model';
+import { DEG, Quat, dirFromAzAlt } from './quat';
 import { Labels, View, drawCompass, drawPath, drawSun } from './render';
 import { Fix, Orientation, savePlace, savedPlace, watchLocation } from './sensors';
 import { SunLock, detectSun, luminance } from './sunlock';
@@ -509,8 +509,7 @@ function frameLoop(): void {
   const q = correctedQ(screenQ, lock.correction);
   const view: View = { q, frame, fov: lock.fov, cover, dw, dh };
 
-  const vd = azAltFromDir(viewDir(q));
-  ui.heading.textContent = `Facing ${Math.round(vd.az)}° true · tilt ${vd.alt >= 0 ? '+' : ''}${Math.round(vd.alt)}°`;
+  ui.heading.textContent = '';
 
   const labels = new Labels();
   for (const el of [document.getElementById('info'), document.getElementById('bottom')]) {
