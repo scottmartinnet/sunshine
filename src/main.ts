@@ -858,12 +858,12 @@ function frameLoop(): void {
     if (near(paths.juneDay)) mainName += ` ≈ Jun ${paths.juneDay.d} solstice`;
     else {
       drawPath(ctx, view, paths.june, { ...solstice, color: COLORS.june }, labels);
-      legend.push({ color: COLORS.june, dashed: true, text: `Jun ${paths.juneDay.d} (longest day)` });
+      legend.push({ color: COLORS.june, dashed: true, text: `Jun ${paths.juneDay.d}` });
     }
     if (near(paths.decDay)) mainName += ` ≈ Dec ${paths.decDay.d} solstice`;
     else {
       drawPath(ctx, view, paths.december, { ...solstice, color: COLORS.december }, labels);
-      legend.push({ color: COLORS.december, dashed: true, text: `Dec ${paths.decDay.d} (shortest day)` });
+      legend.push({ color: COLORS.december, dashed: true, text: `Dec ${paths.decDay.d}` });
     }
   }
   if (measuring) {
