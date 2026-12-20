@@ -1,5 +1,29 @@
+:root {
+  /* Material Design 3 dark scheme, with the sun's yellow as the primary colour. */
+  color-scheme: dark;
+  --md-ref-typeface-brand: system-ui, -apple-system, sans-serif;
+  --md-ref-typeface-plain: system-ui, -apple-system, sans-serif;
+  --md-sys-color-primary: #ffd23f;
+  --md-sys-color-on-primary: #241a00;
+  --md-sys-color-primary-container: #574500;
+  --md-sys-color-on-primary-container: #ffe08b;
+  --md-sys-color-secondary: #d6c6a0;
+  --md-sys-color-on-secondary: #3a3016;
+  --md-sys-color-secondary-container: rgba(255, 255, 255, 0.16);
+  --md-sys-color-on-secondary-container: #ffffff;
+  --md-sys-color-surface: #16130b;
+  --md-sys-color-on-surface: #ffffff;
+  --md-sys-color-on-surface-variant: #d4ccb8;
+  --md-sys-color-surface-container-highest: rgba(255, 255, 255, 0.2);
+  --md-sys-color-outline: rgba(255, 255, 255, 0.45);
+  --md-sys-color-outline-variant: rgba(255, 255, 255, 0.25);
+}
 * {
   box-sizing: border-box;
+}
+/* Material elements set their own display, which would otherwise beat the hidden attribute. */
+[hidden] {
+  display: none !important;
 }
 html,
 body {
@@ -28,9 +52,8 @@ body {
   height: 100%;
 }
 .panel {
-  background: rgba(0, 0, 0, 0.55);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
+  /* No backdrop blur: re-blurring behind the panels on every canvas frame halves the frame rate. */
+  background: rgba(10, 12, 18, 0.72);
   border-radius: 12px;
   padding: 8px 10px;
 }
@@ -98,12 +121,7 @@ button.on {
 }
 .lock {
   flex: 0 0 auto;
-  display: flex;
-  margin: -6px -6px -6px auto;
-  padding: 6px;
-  background: none;
-  border: none;
-  border-radius: 50%;
+  margin: -8px -8px -8px auto;
 }
 .lock svg {
   fill: none;
@@ -114,9 +132,17 @@ button.on {
 /* Not locked: hollow grey sun. Locked: filled sun-yellow sun. */
 .lock {
   color: #9aa3ad;
+  --md-icon-button-icon-color: #9aa3ad;
+  --md-icon-button-hover-icon-color: #9aa3ad;
+  --md-icon-button-focus-icon-color: #9aa3ad;
+  --md-icon-button-pressed-icon-color: #9aa3ad;
 }
 .lock.is-locked {
   color: #ffd23f;
+  --md-icon-button-icon-color: #ffd23f;
+  --md-icon-button-hover-icon-color: #ffd23f;
+  --md-icon-button-focus-icon-color: #ffd23f;
+  --md-icon-button-pressed-icon-color: #ffd23f;
 }
 .lock.is-locked .disc {
   fill: currentColor;
@@ -138,7 +164,7 @@ button.on {
   align-items: center;
   gap: 2px;
 }
-.mrow input[type='range'] {
+.mrow md-slider {
   grid-area: slider;
   width: 100%;
 }
@@ -148,21 +174,8 @@ button.on {
   display: flex;
   gap: 6px;
 }
-.chip {
-  font: inherit;
-  font-size: 13px;
-  padding: 2px 8px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  background: transparent;
-  color: inherit;
-  opacity: 0.7;
-}
-.chip.on {
-  background: rgba(255, 255, 255, 0.18);
-  border-color: rgba(255, 255, 255, 0.6);
-  font-weight: 700;
-  opacity: 1;
+.mlabel md-filter-chip {
+  --md-filter-chip-container-height: 28px;
 }
 .tag.a {
   color: #ff6ad5;
@@ -171,10 +184,36 @@ button.on {
   color: #5fffe0;
 }
 #sliderA {
-  accent-color: #ff6ad5;
+  --md-slider-active-track-color: #ff6ad5;
+  --md-slider-handle-color: #ff6ad5;
+  --md-slider-focus-handle-color: #ff6ad5;
+  --md-slider-hover-handle-color: #ff6ad5;
+  --md-slider-pressed-handle-color: #ff6ad5;
 }
 #sliderB {
-  accent-color: #5fffe0;
+  --md-slider-active-track-color: #5fffe0;
+  --md-slider-handle-color: #5fffe0;
+  --md-slider-focus-handle-color: #5fffe0;
+  --md-slider-hover-handle-color: #5fffe0;
+  --md-slider-pressed-handle-color: #5fffe0;
+}
+/* Toggle buttons (Now, Measure, Freeze): tonal when off, filled sun-yellow when on. */
+md-filled-tonal-button.toggle.on {
+  --md-filled-tonal-button-container-color: var(--md-sys-color-primary);
+  --md-filled-tonal-button-label-text-color: var(--md-sys-color-on-primary);
+  --md-filled-tonal-button-hover-label-text-color: var(--md-sys-color-on-primary);
+  --md-filled-tonal-button-focus-label-text-color: var(--md-sys-color-on-primary);
+  --md-filled-tonal-button-pressed-label-text-color: var(--md-sys-color-on-primary);
+  --md-filled-tonal-button-icon-color: var(--md-sys-color-on-primary);
+  --md-filled-tonal-button-hover-icon-color: var(--md-sys-color-on-primary);
+  --md-filled-tonal-button-focus-icon-color: var(--md-sys-color-on-primary);
+  --md-filled-tonal-button-pressed-icon-color: var(--md-sys-color-on-primary);
+}
+#now {
+  flex: 0 0 auto;
+}
+#settingsBtn {
+  flex: 0 0 auto;
 }
 .window {
   margin-top: 6px;
@@ -197,21 +236,24 @@ button.on {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  background: rgba(0, 0, 0, 0.85);
+  background: rgba(22, 19, 11, 0.94);
+  border-radius: 28px;
+  padding: 20px;
 }
 .sheet[hidden] {
   display: none;
 }
 .sheet h2 {
   margin: 0;
-  font-size: 17px;
+  font-size: 22px;
+  font-weight: 400;
 }
 .field {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
-.field input[type='range'] {
+.field md-slider {
   width: 100%;
 }
 small {
@@ -237,13 +279,12 @@ small {
   font-size: 34px;
   margin: 0 0 8px;
 }
-#start button {
-  font-size: 17px;
-  padding: 12px 36px;
+#start md-filled-button {
   margin-top: 8px;
-  background: #ffd23f;
-  color: #000;
-  border: none;
+  --md-filled-button-container-height: 48px;
+  --md-filled-button-leading-space: 40px;
+  --md-filled-button-trailing-space: 40px;
+  --md-filled-button-label-text-size: 17px;
 }
 .note {
   opacity: 0.8;
@@ -300,17 +341,12 @@ small {
 .mrow[hidden] {
   display: none;
 }
-.mrow .mini {
+.mrow #addB,
+.mrow #removeB {
   grid-area: action;
-  padding: 3px 10px;
-  font-size: 12px;
-  border-radius: 7px;
 }
 #fovAuto {
   align-self: flex-start;
-}
-#fovAuto:disabled {
-  opacity: 0.4;
 }
 .diag {
   font-family: ui-monospace, monospace;

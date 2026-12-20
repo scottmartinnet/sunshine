@@ -9,6 +9,8 @@
   },
   "type": "module",
   "dependencies": {
+    "@material-symbols/svg-400": "^0.51.0",
+    "@material/web": "^2.5.0",
     "astronomy-engine": "^2.1.19",
     "geomagnetism": "^0.2.0"
   },

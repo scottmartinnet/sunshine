@@ -110,6 +110,13 @@ export class Orientation {
   /** Set while the view is frozen, so dragging zooms the picture instead of turning the view. */
   dragPaused = false;
 
+  /** No sensor: show a default view (looking south, a little up) that dragging then moves. */
+  useDrag(): void {
+    if (this.kind !== 'none') return;
+    this.kind = 'drag';
+    this.emit();
+  }
+
   enableDrag(el: HTMLElement): void {
     let last: { x: number; y: number } | null = null;
     el.addEventListener('pointerdown', (e) => {

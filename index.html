@@ -20,12 +20,12 @@
           <div id="heading"></div>
           <div id="legend"></div>
         </div>
-        <button id="lock" class="lock" type="button">
+        <md-icon-button id="lock" class="lock">
           <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
             <circle class="disc" cx="12" cy="12" r="4.5" />
             <path d="M12 2.5v2.5M12 19v2.5M2.5 12h2.5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8" />
           </svg>
-        </button>
+        </md-icon-button>
       </div>
     </div>
 
@@ -33,15 +33,15 @@
       <div id="measure" class="panel" hidden>
         <div class="mrow">
           <span class="tag a">A</span>
-          <input id="sliderA" type="range" min="0" max="1000" step="1" />
+          <md-slider id="sliderA" min="0" max="1000" step="1"></md-slider>
           <span id="labelA" class="mlabel"></span>
-          <button id="addB" class="mini" aria-label="Add a second path">+ B</button>
+          <md-assist-chip id="addB" label="B" aria-label="Add a second path"><md-icon slot="icon" data-icon="add"></md-icon></md-assist-chip>
         </div>
         <div id="rowB" class="mrow" hidden>
           <span class="tag b">B</span>
-          <input id="sliderB" type="range" min="0" max="1000" step="1" />
+          <md-slider id="sliderB" min="0" max="1000" step="1"></md-slider>
           <span id="labelB" class="mlabel"></span>
-          <button id="removeB" class="mini" aria-label="Remove the second path">✕</button>
+          <md-icon-button id="removeB" aria-label="Remove the second path"><md-icon data-icon="close"></md-icon></md-icon-button>
         </div>
         <div class="ends"><span>Dec solstice</span><span>Jun solstice</span></div>
         <div id="window" class="window"></div>
@@ -51,12 +51,12 @@
         <div class="row">
           <input id="date" type="date" />
           <input id="time" type="time" step="60" />
-          <button id="now" class="small">Now</button>
+          <md-filled-tonal-button id="now" class="toggle">Now</md-filled-tonal-button>
         </div>
         <div class="row">
-          <button id="measureBtn">Measure</button>
-          <button id="freezeBtn">Freeze</button>
-          <button id="settingsBtn" aria-label="Settings">⚙</button>
+          <md-filled-tonal-button id="measureBtn" class="toggle"><md-icon slot="icon" data-icon="straighten"></md-icon>Measure</md-filled-tonal-button>
+          <md-filled-tonal-button id="freezeBtn" class="toggle"><md-icon slot="icon" data-icon="ac_unit"></md-icon>Freeze</md-filled-tonal-button>
+          <md-filled-tonal-icon-button id="settingsBtn" aria-label="Settings"><md-icon data-icon="settings"></md-icon></md-filled-tonal-icon-button>
         </div>
       </div>
     </div>
@@ -65,21 +65,21 @@
       <h2>Settings</h2>
       <div class="field">
         <label for="fov">Camera field of view: <b id="fovVal"></b></label>
-        <input id="fov" type="range" min="30" max="110" step="0.5" />
+        <md-slider id="fov" min="30" max="110" step="0.5"></md-slider>
         <small id="fovNote"></small>
         <small id="fovTurns" class="debug"></small>
         <small id="fovDiag" class="diag debug"></small>
-        <button id="fovAuto" class="small">Auto</button>
+        <md-outlined-button id="fovAuto">Auto</md-outlined-button>
       </div>
-      <label class="check"><input id="debugToggle" type="checkbox" /> Show diagnostics</label>
+      <label class="check"><md-switch id="debugToggle"></md-switch> Show diagnostics</label>
       <small id="diag" class="debug"></small>
       <div class="field debug">
-        <button id="diagDownload" class="small">Download frozen view for diagnosis</button>
+        <md-outlined-button id="diagDownload"><md-icon slot="icon" data-icon="download"></md-icon>Download frozen view for diagnosis</md-outlined-button>
         <small>Freeze first. The file holds the camera picture, sensor readings and your location.</small>
       </div>
       <div class="row">
-        <button id="aboutBtn">About</button>
-        <button id="closeSettings">Close</button>
+        <md-text-button id="aboutBtn"><md-icon slot="icon" data-icon="info"></md-icon>About</md-text-button>
+        <md-filled-tonal-button id="closeSettings">Close</md-filled-tonal-button>
       </div>
     </div>
 
@@ -94,7 +94,7 @@
         Sun positions by <a href="https://github.com/cosinekitty/astronomy" target="_blank" rel="noopener">Astronomy Engine</a>,
         magnetic declination by <a href="https://github.com/naturalatlas/geomagnetism" target="_blank" rel="noopener">geomagnetism</a> (WMM2025).
       </small>
-      <button id="closeAbout">Close</button>
+      <md-filled-tonal-button id="closeAbout">Close</md-filled-tonal-button>
     </div>
 
     <div id="start">
@@ -102,7 +102,7 @@
         <h1>sunshine</h1>
         <p>See the sun's path through your camera: today, the solstices, and any date you choose.</p>
         <p class="note">Asks for camera, motion and location access.</p>
-        <button id="startBtn">Start</button>
+        <md-filled-button id="startBtn">Start</md-filled-button>
         <div id="startMsg" class="note"></div>
       </div>
     </div>

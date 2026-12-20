@@ -1,4 +1,5 @@
 import { version } from '../package.json';
+import { fillIcons } from './md';
 import {
   Day,
   PathPoint,
@@ -24,6 +25,9 @@ import { SunLock, detectSun, luminance } from './sunlock';
 import { FovFromMotion, toGray } from './fovmotion';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+/** Material Web slider (md-slider): numeric value, min, max. */
+type Slider = HTMLElement & { value: number; min: number; max: number; step: number };
+fillIcons();
 
 const video = $<HTMLVideoElement>('cam');
 const canvas = $<HTMLCanvasElement>('overlay');
@@ -39,8 +43,8 @@ const ui = {
   freezeBtn: $<HTMLButtonElement>('freezeBtn'),
   settingsBtn: $<HTMLButtonElement>('settingsBtn'),
   measure: $('measure'),
-  sliderA: $<HTMLInputElement>('sliderA'),
-  sliderB: $<HTMLInputElement>('sliderB'),
+  sliderA: $<Slider>('sliderA'),
+  sliderB: $<Slider>('sliderB'),
   addB: $<HTMLButtonElement>('addB'),
   removeB: $<HTMLButtonElement>('removeB'),
   rowB: $('rowB'),
@@ -48,7 +52,7 @@ const ui = {
   labelB: $('labelB'),
   window: $('window'),
   settings: $('settings'),
-  fov: $<HTMLInputElement>('fov'),
+  fov: $<Slider>('fov'),
   fovVal: $('fovVal'),
   fovNote: $('fovNote'),
   fovAuto: $<HTMLButtonElement>('fovAuto'),
@@ -216,30 +220,39 @@ function matchNames(value: number): string[] {
 }
 
 /** The matching dates as tappable chips; the picked one is highlighted. */
+type Chip = HTMLElement & { label: string; selected: boolean };
+const chipSets = new Map<HTMLElement, { text: HTMLSpanElement; chips: Chip[] }>();
+
 function renderDateChips(el: HTMLElement, value: number, line: 'a' | 'b'): void {
-  const names = matchNames(value);
-  const key = `${names.join('|')}|${pick[line]}`;
-  if (el.dataset.key === key) return;
-  el.dataset.key = key;
-  if (names.length < 2) {
-    el.textContent = names.length ? `${names[0]} (solstice)` : '';
-    return;
-  }
-  const chosen = Math.min(pick[line], names.length - 1);
-  el.replaceChildren(
-    ...names.map((n, i) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = i === chosen ? 'chip on' : 'chip';
-      b.textContent = n;
-      b.title = i === chosen ? 'Hour marks and times are for this date' : 'Show hour marks and times for this date';
-      b.addEventListener('click', () => {
+  // Built once and updated in place: Material chips are costly to create on every drag step.
+  let set = chipSets.get(el);
+  if (!set) {
+    const text = document.createElement('span');
+    const chips = [0, 1].map((i) => {
+      const c = document.createElement('md-filter-chip') as Chip;
+      c.addEventListener('click', () => {
         pick[line] = i;
+        c.selected = true; // a tap on the picked chip must not unselect it
         updateMeasureUi();
       });
-      return b;
-    }),
-  );
+      return c;
+    });
+    el.replaceChildren(text, ...chips);
+    set = { text, chips };
+    chipSets.set(el, set);
+  }
+  const names = matchNames(value);
+  const two = names.length === 2;
+  const chosen = Math.min(pick[line], names.length - 1);
+  set.text.hidden = two;
+  set.text.textContent = two ? '' : names.length ? `${names[0]} (solstice)` : '';
+  set.chips.forEach((c, i) => {
+    c.hidden = !two;
+    if (!two) return;
+    if (c.label !== names[i]) c.label = names[i];
+    if (c.selected !== (i === chosen)) c.selected = i === chosen;
+    c.title = i === chosen ? 'Hour marks and times are for this date' : 'Show hour marks and times for this date';
+  });
 }
 
 /** Legend text for a measurement path: its dates, as before the date picker. */
@@ -257,12 +270,23 @@ function syncDateInputs(): void {
 }
 
 function setupSliders(): void {
-  for (const sl of [ui.sliderA, ui.sliderB]) sl.max = String(SLIDER_MAX);
+  for (const sl of [ui.sliderA, ui.sliderB]) sl.max = SLIDER_MAX;
   const n = daysInYear(measureYear());
   const today = indexOfDay(dayOf(selected));
-  ui.sliderA.value = String(sliderForDay(today));
-  ui.sliderB.value = String(sliderForDay(Math.min(n - 1, today + 30)));
+  ui.sliderA.value = sliderForDay(today);
+  ui.sliderB.value = sliderForDay(Math.min(n - 1, today + 30));
   updateMeasureUi();
+}
+
+/** Coalesce rapid updates (slider and line drags) into one per frame. */
+let measureUiQueued = false;
+function scheduleMeasureUi(): void {
+  if (measureUiQueued) return;
+  measureUiQueued = true;
+  requestAnimationFrame(() => {
+    measureUiQueued = false;
+    updateMeasureUi();
+  });
 }
 
 function updateMeasureUi(): void {
@@ -272,10 +296,6 @@ function updateMeasureUi(): void {
   ui.addB.hidden = useB;
   renderDateChips(ui.labelA, a, 'a');
   if (useB) renderDateChips(ui.labelB, b, 'b');
-  else {
-    ui.labelB.replaceChildren();
-    delete ui.labelB.dataset.key;
-  }
   if (useB) {
     const y = measureYear();
     const da = sliderDec(a);
@@ -302,7 +322,7 @@ function updateMeasureUi(): void {
 }
 
 function updateFovUi(): void {
-  ui.fov.value = String(lock.fov.toFixed(1));
+  ui.fov.value = Math.round(lock.fov * 2) / 2;
   ui.fovVal.textContent = `${lock.fov.toFixed(1)}°`;
   const n = fovMotion.estimates.length;
   ui.fovNote.textContent =
@@ -386,6 +406,7 @@ async function begin(fromTap: boolean): Promise<void> {
       ui.start.hidden = false;
     } else {
       // Desktop browsers often have no orientation sensor even when permission "succeeds".
+      orientation.useDrag();
       toast('No motion sensor found: drag the view to look around.', 5000);
     }
   }, 1500);
@@ -465,8 +486,8 @@ function setMeasuring(on: boolean): void {
   if (measuring) updateMeasureUi();
 }
 ui.measureBtn.addEventListener('click', () => setMeasuring(!measuring));
-ui.sliderA.addEventListener('input', updateMeasureUi);
-ui.sliderB.addEventListener('input', updateMeasureUi);
+ui.sliderA.addEventListener('input', scheduleMeasureUi);
+ui.sliderB.addEventListener('input', scheduleMeasureUi);
 ui.addB.addEventListener('click', () => {
   useB = true;
   updateMeasureUi();
@@ -503,12 +524,12 @@ ui.settingsBtn.addEventListener('click', () => {
 });
 // Diagnostics in Settings are off unless asked for; the choice is remembered.
 const DEBUG_KEY = 'sunshine.debug';
-const debugToggle = document.getElementById('debugToggle') as HTMLInputElement;
-debugToggle.checked = localStorage.getItem(DEBUG_KEY) === '1';
-ui.settings.classList.toggle('debug-on', debugToggle.checked);
+const debugToggle = document.getElementById('debugToggle') as HTMLElement & { selected: boolean };
+debugToggle.selected = localStorage.getItem(DEBUG_KEY) === '1';
+ui.settings.classList.toggle('debug-on', debugToggle.selected);
 debugToggle.addEventListener('change', () => {
-  ui.settings.classList.toggle('debug-on', debugToggle.checked);
-  localStorage.setItem(DEBUG_KEY, debugToggle.checked ? '1' : '0');
+  ui.settings.classList.toggle('debug-on', debugToggle.selected);
+  localStorage.setItem(DEBUG_KEY, debugToggle.selected ? '1' : '0');
 });
 ui.closeSettings.addEventListener('click', () => (ui.settings.hidden = true));
 const about = document.getElementById('about')!;
@@ -659,6 +680,26 @@ setInterval(() => {
   fovMotion.tick(performance.now(), orientation.relativeScreenQ(), orientation.relativeSpeed(), grabGray);
 }, 100);
 
+// ---------- Panel boxes (labels stay clear of them) ----------
+
+// Measured only when the panels change size, not every frame: reading layout each frame is costly.
+let panelBoxCache: { x0: number; y0: number; x1: number; y1: number }[] | null = null;
+const panelEls = [document.getElementById('info')!, document.getElementById('bottom')!];
+const panelObserver = new ResizeObserver(() => (panelBoxCache = null));
+panelEls.forEach((el) => panelObserver.observe(el));
+window.addEventListener('resize', () => (panelBoxCache = null));
+
+function panelBoxes(): { x0: number; y0: number; x1: number; y1: number }[] {
+  if (!panelBoxCache) {
+    panelBoxCache = [];
+    for (const el of panelEls) {
+      const r = el.getBoundingClientRect();
+      if (r.width) panelBoxCache.push({ x0: r.left - 4, y0: r.top - 4, x1: r.right + 4, y1: r.bottom + 4 });
+    }
+  }
+  return panelBoxCache;
+}
+
 // ---------- Diagnostics file ----------
 
 /** Everything needed to work out afterwards why the overlay and the picture disagree. */
@@ -786,12 +827,12 @@ function sliderAt(x: number, y: number): number | null {
 }
 
 function enableLineDrag(el: HTMLElement): void {
-  let drag: { id: number; slider: HTMLInputElement } | null = null;
+  let drag: { id: number; slider: Slider } | null = null;
   const move = (x: number, y: number) => {
     const val = drag && sliderAt(x, y);
     if (!drag || val === null) return;
-    drag.slider.value = String(val);
-    updateMeasureUi();
+    drag.slider.value = Math.round(val);
+    scheduleMeasureUi();
   };
   el.addEventListener(
     'pointerdown',
@@ -974,10 +1015,7 @@ function frameLoop(): void {
   ui.heading.textContent = '';
 
   const labels = new Labels();
-  for (const el of [document.getElementById('info'), document.getElementById('bottom')]) {
-    const r = el?.getBoundingClientRect();
-    if (r && r.width) labels.reserve({ x0: r.left - 4, y0: r.top - 4, x1: r.right + 4, y1: r.bottom + 4 });
-  }
+  for (const r of panelBoxes()) labels.reserve(r);
 
   drawCompass(ctx, view, labels);
   const mainDay = dayOf(selected);
