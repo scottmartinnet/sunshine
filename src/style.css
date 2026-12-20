@@ -260,3 +260,9 @@ small {
   font-size: 12px;
   border-radius: 7px;
 }
+#fovAuto {
+  align-self: flex-start;
+}
+#fovAuto:disabled {
+  opacity: 0.4;
+}

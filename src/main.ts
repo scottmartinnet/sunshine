@@ -49,6 +49,8 @@ const ui = {
   fov: $<HTMLInputElement>('fov'),
   fovVal: $('fovVal'),
   fovNote: $('fovNote'),
+  fovAuto: $<HTMLButtonElement>('fovAuto'),
+  fovTurns: $('fovTurns'),
   resetLock: $<HTMLButtonElement>('resetLock'),
   lat: $<HTMLInputElement>('lat'),
   lon: $<HTMLInputElement>('lon'),
@@ -263,10 +265,19 @@ function updateFovUi(): void {
   const n = fovMotion.estimates.length;
   ui.fovNote.textContent =
     fovSource === 'motion'
-      ? `Measured from camera motion (${n || 'saved'}${n ? ' turns' : ''}).`
+      ? `Measured from camera motion${n ? ` (${n} turns)` : ' (saved)'}.`
       : fovSource === 'manual'
-        ? 'Set by hand. Measured automatically as you turn the phone between pauses.'
-        : `Default. Measured automatically as you turn the phone between pauses${n ? ` (${n} so far)` : ''}.`;
+        ? 'Set by hand; turns are still measured below but not applied. Tap Auto to use them.'
+        : 'Default. Measured automatically as you turn the phone between pauses.';
+  ui.fovAuto.disabled = fovSource !== 'manual';
+  if (!n) {
+    ui.fovTurns.textContent = 'Turns measured this session: none yet.';
+  } else {
+    const list = fovMotion.estimates.map((e) => `${e.toFixed(1)}°`).join(', ');
+    const med = fovMotion.fov;
+    const summary = med === null ? 'need 3 to use' : `median ${med.toFixed(1)}°, spread ±${fovMotion.spread.toFixed(1)}°`;
+    ui.fovTurns.textContent = `Turns measured this session: ${list} (${summary}).`;
+  }
 }
 
 // ---------- Start / permissions ----------
@@ -411,6 +422,14 @@ ui.fov.addEventListener('input', () => {
   saveFov(v, 'manual');
   updateFovUi();
 });
+ui.fovAuto.addEventListener('click', () => {
+  // Back to automatic: default until turns agree; any turns already measured apply at once.
+  localStorage.removeItem(FOV_KEY);
+  fovSource = 'default';
+  lock.setFovPrior(DEFAULT_FOV, 6);
+  fovMotion.onEstimate?.(0, fovMotion.estimates.length);
+  updateFovUi();
+});
 ui.resetLock.addEventListener('click', () => {
   lock.reset();
   toast('Sun lock reset; using the raw compass.');
@@ -495,6 +514,7 @@ function grabGray() {
 }
 
 fovMotion.onEstimate = () => {
+  if (!ui.settings.hidden) updateFovUi();
   const fov = fovMotion.fov;
   if (fov === null || fovMotion.spread > 2 || fovSource === 'manual') return;
   const first = fovSource !== 'motion';
@@ -674,4 +694,4 @@ if (place) onPlaceChanged();
 requestAnimationFrame(frameLoop);
 
 // Exposed for debugging in the console.
-(window as unknown as { sunshine: unknown }).sunshine = { orientation, lock, camera, unproject };
+(window as unknown as { sunshine: unknown }).sunshine = { orientation, lock, camera, fovMotion, unproject };
