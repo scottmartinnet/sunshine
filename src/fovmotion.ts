@@ -176,6 +176,8 @@ const MIN_TEXTURE = 4;
 const MIN_NCC = 0.75;
 const MIN_SHARPNESS = 1.3;
 const KEEP = 15;
+// Hand-held phones never read zero: allow some tremor while "still".
+const STILL_SPEED = 6;
 
 /**
  * Watches for rest → turn → rest and collects FOV estimates. The caller supplies a frame
@@ -206,9 +208,25 @@ export class FovFromMotion {
    * @param speed rotation speed, degrees per second
    * @param grab returns the current frame as grayscale
    */
+  /** Why pauses did or didn't produce an estimate, for the Settings diagnostics. */
+  stats = {
+    pauses: 0,
+    featureless: 0,
+    turnTooSmall: 0,
+    turnTooBig: 0,
+    noMatch: 0,
+    accepted: 0,
+    lastTexture: 0,
+    lastTurn: 0,
+    lastMatch: null as FovEstimate | null,
+  };
+  /** Latest rotation speed seen, degrees per second. */
+  speed = 0;
+
   tick(now: number, q: Quat | null, speed: number, grab: () => Gray | null): void {
     if (!q) return;
-    if (speed > 3) {
+    this.speed = speed;
+    if (speed > STILL_SPEED) {
       this.restSince = -1;
       this.captured = false;
       return;
@@ -216,18 +234,33 @@ export class FovFromMotion {
     if (this.restSince < 0) this.restSince = now;
     if (this.captured || now - this.restSince < 400) return;
     this.captured = true;
+    this.stats.pauses++;
 
     const img = grab();
-    if (!img || texture(img) < MIN_TEXTURE) return;
+    if (!img) return;
+    this.stats.lastTexture = texture(img);
+    if (this.stats.lastTexture < MIN_TEXTURE) {
+      this.stats.featureless++;
+      return;
+    }
     const rest: Rest = { img, q };
     const prev = this.last;
     const turn = prev ? angleBetween(prev.q, q) : 0;
-    if (prev && turn >= MIN_TURN && turn <= MAX_TURN) {
-      const est = estimateFov(prev.img, img, prev.q, q);
-      if (est && est.ncc >= MIN_NCC && est.sharpness >= MIN_SHARPNESS && est.fov > 31 && est.fov < 109) {
-        this.estimates.push(est.fov);
-        if (this.estimates.length > KEEP) this.estimates.shift();
-        this.onEstimate?.(est.fov, this.estimates.length);
+    if (prev) {
+      this.stats.lastTurn = turn / DEG;
+      if (turn < MIN_TURN) this.stats.turnTooSmall++;
+      else if (turn > MAX_TURN) this.stats.turnTooBig++;
+      else {
+        const est = estimateFov(prev.img, img, prev.q, q);
+        this.stats.lastMatch = est;
+        if (est && est.ncc >= MIN_NCC && est.sharpness >= MIN_SHARPNESS && est.fov > 31 && est.fov < 109) {
+          this.stats.accepted++;
+          this.estimates.push(est.fov);
+          if (this.estimates.length > KEEP) this.estimates.shift();
+          this.onEstimate?.(est.fov, this.estimates.length);
+        } else {
+          this.stats.noMatch++;
+        }
       }
     }
     // Keep the old rest frame if we barely moved, so slow drifts still add up to a usable turn.

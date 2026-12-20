@@ -51,6 +51,7 @@ const ui = {
   fovNote: $('fovNote'),
   fovAuto: $<HTMLButtonElement>('fovAuto'),
   fovTurns: $('fovTurns'),
+  fovDiag: $('fovDiag'),
   resetLock: $<HTMLButtonElement>('resetLock'),
   lat: $<HTMLInputElement>('lat'),
   lon: $<HTMLInputElement>('lon'),
@@ -278,7 +279,23 @@ function updateFovUi(): void {
     const summary = med === null ? 'need 3 to use' : `median ${med.toFixed(1)}°, spread ±${fovMotion.spread.toFixed(1)}°`;
     ui.fovTurns.textContent = `Turns measured this session: ${list} (${summary}).`;
   }
+  updateFovDiag();
 }
+
+/** Live diagnostics for FOV-from-motion: what each pause was rejected for. */
+function updateFovDiag(): void {
+  const st = fovMotion.stats;
+  const m = st.lastMatch;
+  const match = m ? ` · last match ${m.fov.toFixed(1)}°, ncc ${m.ncc.toFixed(2)}, sharp ${m.sharpness.toFixed(1)}` : '';
+  const sensor = orientation.relativeScreenQ() ? `${fovMotion.speed.toFixed(1)}°/s` : 'no gyro';
+  const cam = camera.active ? '' : ' · no camera';
+  ui.fovDiag.textContent =
+    `Motion: ${sensor}${cam} · pauses ${st.pauses} · featureless ${st.featureless} (texture ${st.lastTexture.toFixed(1)}) · ` +
+    `turn too small ${st.turnTooSmall} / too big ${st.turnTooBig} (last ${st.lastTurn.toFixed(0)}°) · no match ${st.noMatch} · used ${st.accepted}${match}`;
+}
+setInterval(() => {
+  if (!ui.settings.hidden) updateFovDiag();
+}, 250);
 
 // ---------- Start / permissions ----------
 

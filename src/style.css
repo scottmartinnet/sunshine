@@ -295,3 +295,7 @@ small {
 #fovAuto:disabled {
   opacity: 0.4;
 }
+.diag {
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+}
