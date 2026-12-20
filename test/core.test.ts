@@ -4,6 +4,8 @@ import { correctedQ, project, unproject, viewDir } from '../src/camera-model';
 import { DEG, Quat, axisAngle, azAltFromDir, dirFromAzAlt, fromDeviceEuler, mul } from '../src/quat';
 import { SunLock, detectSun } from '../src/sunlock';
 
+declare const process: { env: Record<string, string | undefined> };
+
 // Tests run with TZ=UTC (see package.json), so local days are UTC days.
 
 describe('astro', () => {
@@ -22,6 +24,24 @@ describe('astro', () => {
     const pts = sunPath({ lat: 40, lon: -75, alt: 0 }, { y: 2025, m: 2, d: 1 });
     expect(pts.length).toBe(145);
     expect(pts.filter((p) => p.hour !== null).length).toBe(25);
+  });
+
+  it('handles daylight-saving changeover days', () => {
+    const tz = process.env.TZ;
+    process.env.TZ = 'America/New_York';
+    try {
+      const place = { lat: 40.7, lon: -74, alt: 0 };
+      const spring = sunPath(place, { y: 2026, m: 2, d: 8 });
+      const springHours = spring.filter((p) => p.hour !== null).map((p) => p.hour);
+      expect(spring.length).toBe(23 * 6 + 1);
+      expect(springHours.slice(0, 4)).toEqual([0, 1, 3, 4]);
+      const fall = sunPath(place, { y: 2026, m: 10, d: 1 });
+      const fallHours = fall.filter((p) => p.hour !== null).map((p) => p.hour);
+      expect(fall.length).toBe(25 * 6 + 1);
+      expect(fallHours.slice(0, 4)).toEqual([0, 1, 1, 2]);
+    } finally {
+      process.env.TZ = tz;
+    }
   });
 
   it('pairs mirror days across the solstice', () => {

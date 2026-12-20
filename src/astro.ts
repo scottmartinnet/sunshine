@@ -46,13 +46,20 @@ export interface PathPoint extends SunPos {
   hour: number | null; // set on whole local hours
 }
 
-/** The sun's track over one local day, sampled every `stepMin` minutes (includes points below the horizon). */
+/**
+ * The sun's track over one local day, from midnight to the next midnight, sampled every
+ * `stepMin` minutes of real time (includes points below the horizon). Hour marks are the
+ * local clock hours on that date, so daylight-saving changeover days come out right:
+ * 23 hours in spring (no 2:00), 25 in autumn (1:00 twice).
+ */
 export function sunPath(p: Place, day: Day, stepMin = 10): PathPoint[] {
   const pts: PathPoint[] = [];
-  for (let min = 0; min <= 24 * 60; min += stepMin) {
-    const t = new Date(day.y, day.m, day.d, 0, min, 0);
+  const start = dayStart(day).getTime();
+  const end = new Date(day.y, day.m, day.d + 1).getTime();
+  for (let ms = start; ms <= end; ms += stepMin * 60000) {
+    const t = new Date(ms);
     const s = sunPosition(p, t);
-    pts.push({ ...s, t, hour: min % 60 === 0 ? t.getHours() : null });
+    pts.push({ ...s, t, hour: t.getMinutes() === 0 ? t.getHours() : null });
   }
   return pts;
 }
