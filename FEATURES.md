@@ -10,7 +10,7 @@ Sunshine Compass (Dr. Ludger Bischofs), rebuilt as a mobile web page.
 4. **AR camera view** — live rear camera (`getUserMedia`) with the sun path drawn over it:
    - today's path over the full 24 hours (faded below the horizon), with 24-hour marks
    - the current sun position, including at night below the horizon
-   - the solstice paths (shortest and longest day)
+   - the solstice paths (shortest and longest day); every path has hour marks
    - a coloured legend naming each path (no labels on the lines)
 5. **Any date** — pick a date (and time) instead of today.
 6. **Permissions flow** — one tap that asks for camera, motion/orientation (iOS

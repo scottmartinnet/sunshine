@@ -525,7 +525,7 @@ function frameLoop(): void {
   if (paths) {
     // Within a few days of a solstice the paths coincide: draw one line and say so in the legend.
     const near = (d: Day) => Math.abs(new Date(d.y, d.m, d.d).getTime() - new Date(mainDay.y, mainDay.m, mainDay.d).getTime()) <= 3 * 86400000;
-    const solstice = { width: 1.5, dash: [7, 6] };
+    const solstice = { width: 1.5, dash: [7, 6], hours: true, hourPriority: 30 };
     if (near(paths.juneDay)) mainName += ` ≈ Jun ${paths.juneDay.d} solstice`;
     else {
       drawPath(ctx, view, paths.june, { ...solstice, color: COLORS.june }, labels);
@@ -542,14 +542,14 @@ function frameLoop(): void {
     const ia = Number(ui.sliderA.value);
     const a = measurePath('A', ia);
     if (a) {
-      drawPath(ctx, view, a, { color: COLORS.a, width: 2.5 }, labels);
+      drawPath(ctx, view, a, { color: COLORS.a, width: 2.5, hours: true, hourPriority: 40 }, labels);
       legend.push({ color: COLORS.a, text: `A · ${fmtDay(dayFromIndex(y, ia))}` });
     }
     if (ui.useB.checked) {
       const ib = Number(ui.sliderB.value);
       const b = measurePath('B', ib);
       if (b) {
-        drawPath(ctx, view, b, { color: COLORS.b, width: 2.5 }, labels);
+        drawPath(ctx, view, b, { color: COLORS.b, width: 2.5, hours: true, hourPriority: 40 }, labels);
         legend.push({ color: COLORS.b, text: `B · ${fmtDay(dayFromIndex(y, ib))}` });
       }
     }

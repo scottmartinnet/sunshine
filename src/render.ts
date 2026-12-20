@@ -185,6 +185,8 @@ export interface PathStyle {
   width: number;
   dash?: number[];
   hours?: boolean;
+  /** Label priority for this path's hour numbers (higher wins when they collide). */
+  hourPriority?: number;
 }
 
 /** Opacity of the part of a path below the horizon (night). */
@@ -244,7 +246,7 @@ export function drawPath(ctx: CanvasRenderingContext2D, v: View, pts: PathPoint[
           color: s.color,
           alpha: up ? 1 : 0.7,
           pill: false,
-          priority: up ? 50 : 45,
+          priority: (s.hourPriority ?? 50) - (up ? 0 : 5),
           at: [
             [q[0], q[1] - 13],
             [q[0], q[1] + 14],
