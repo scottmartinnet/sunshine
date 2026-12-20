@@ -323,15 +323,6 @@ export function drawSun(ctx: CanvasRenderingContext2D, v: View, az: number, alt:
       ctx.lineTo(p[0] + Math.cos(a) * 25, p[1] + Math.sin(a) * 25);
     }
     haloStroke(ctx, color, 2.5);
-    // The sun at its true size (about half a degree across), so its real scale shows.
-    const r = Math.max(1.5, focalPx(v.frame, v.fov) * v.cover.scale * Math.tan(SUN_RADIUS * DEG));
-    ctx.beginPath();
-    ctx.arc(p[0], p[1], r, 0, Math.PI * 2);
-    ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = HALO;
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.fill();
     labels.reserve({ x0: p[0] - 27, y0: p[1] - 27, x1: p[0] + 27, y1: p[1] + 27 });
   } else {
     // Direction toward the sun in screen space.
@@ -364,3 +355,18 @@ export function drawSun(ctx: CanvasRenderingContext2D, v: View, az: number, alt:
   ctx.restore();
 }
 
+/** Where the camera sees the sun, drawn at the sun's true size (about half a degree across). */
+export function drawSeenSun(ctx: CanvasRenderingContext2D, v: View, dir: Vec3): void {
+  const p = displayPoint(v, dir);
+  if (!p) return;
+  const r = Math.max(1.5, focalPx(v.frame, v.fov) * v.cover.scale * Math.tan(SUN_RADIUS * DEG));
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(p[0], p[1], r, 0, Math.PI * 2);
+  ctx.strokeStyle = HALO;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.restore();
+}
