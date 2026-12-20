@@ -23,11 +23,13 @@
           <span class="tag a">A</span>
           <input id="sliderA" type="range" min="0" max="1000" step="1" />
           <span id="labelA" class="mlabel"></span>
+          <button id="addB" class="mini" aria-label="Add a second path">+ B</button>
         </div>
-        <div class="mrow">
-          <label class="tag b"><input id="useB" type="checkbox" /> B</label>
-          <input id="sliderB" type="range" min="0" max="1000" step="1" disabled />
+        <div id="rowB" class="mrow" hidden>
+          <span class="tag b">B</span>
+          <input id="sliderB" type="range" min="0" max="1000" step="1" />
           <span id="labelB" class="mlabel"></span>
+          <button id="removeB" class="mini" aria-label="Remove the second path">✕</button>
         </div>
         <div class="ends"><span>Dec solstice</span><span>Jun solstice</span></div>
         <div id="window" class="window"></div>

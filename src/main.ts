@@ -39,7 +39,9 @@ const ui = {
   measure: $('measure'),
   sliderA: $<HTMLInputElement>('sliderA'),
   sliderB: $<HTMLInputElement>('sliderB'),
-  useB: $<HTMLInputElement>('useB'),
+  addB: $<HTMLButtonElement>('addB'),
+  removeB: $<HTMLButtonElement>('removeB'),
+  rowB: $('rowB'),
   labelA: $('labelA'),
   labelB: $('labelB'),
   window: $('window'),
@@ -93,6 +95,7 @@ let manualPlace = place?.source === 'manual';
 let live = true; // date/time follow the clock
 let selected = new Date();
 let measuring = false;
+let useB = false; // second measurement path shown
 let frozen: { image: HTMLCanvasElement; screenQ: Quat; frame: Frame } | null = null;
 let fovSource: FovSource = fovSetting.source;
 
@@ -225,10 +228,11 @@ function setupSliders(): void {
 function updateMeasureUi(): void {
   const a = Number(ui.sliderA.value);
   const b = Number(ui.sliderB.value);
-  ui.sliderB.disabled = !ui.useB.checked;
+  ui.rowB.hidden = !useB;
+  ui.addB.hidden = useB;
   ui.labelA.textContent = sliderDates(a);
-  ui.labelB.textContent = ui.useB.checked ? sliderDates(b) : '';
-  if (ui.useB.checked) {
+  ui.labelB.textContent = useB ? sliderDates(b) : '';
+  if (useB) {
     const y = measureYear();
     const da = sliderDec(a);
     const db = sliderDec(b);
@@ -363,7 +367,14 @@ ui.measureBtn.addEventListener('click', () => {
 });
 ui.sliderA.addEventListener('input', updateMeasureUi);
 ui.sliderB.addEventListener('input', updateMeasureUi);
-ui.useB.addEventListener('change', updateMeasureUi);
+ui.addB.addEventListener('click', () => {
+  useB = true;
+  updateMeasureUi();
+});
+ui.removeB.addEventListener('click', () => {
+  useB = false;
+  updateMeasureUi();
+});
 
 ui.freezeBtn.addEventListener('click', () => {
   if (frozen) {
@@ -602,7 +613,7 @@ function frameLoop(): void {
       drawPath(ctx, view, a, { color: COLORS.a, width: 2.5, hours: true, hourPriority: 40 }, labels);
       legend.push({ color: COLORS.a, text: `A · ${sliderDates(va)}` });
     }
-    if (ui.useB.checked) {
+    if (useB) {
       const vb = Number(ui.sliderB.value);
       const b = measurePath(vb);
       if (b) {

@@ -98,8 +98,8 @@ button.on {
 }
 .mrow {
   display: grid;
-  grid-template-columns: 38px 1fr;
-  grid-template-areas: 'tag slider' 'tag label';
+  grid-template-columns: 38px 1fr auto;
+  grid-template-areas: 'tag slider slider' 'tag label action';
   column-gap: 8px;
   align-items: center;
 }
@@ -250,4 +250,13 @@ small {
   margin: 4px 0 0 46px;
   font-size: 11px;
   opacity: 0.7;
+}
+.mrow[hidden] {
+  display: none;
+}
+.mrow .mini {
+  grid-area: action;
+  padding: 3px 10px;
+  font-size: 12px;
+  border-radius: 7px;
 }
