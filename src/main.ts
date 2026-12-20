@@ -15,7 +15,7 @@ import {
   sunPosition,
 } from './astro';
 import { Camera } from './camera';
-import { Frame, correctedQ, coverFit, focalPx, project, unproject } from './camera-model';
+import { Cover, Frame, correctedQ, coverFit, focalPx, project, unproject } from './camera-model';
 import { DEG, Quat, Vec3, dirFromAzAlt, rotate } from './quat';
 import { Labels, View, drawCompass, drawDetectedSun, drawPath, drawSun } from './render';
 import { Fix, Orientation, savePlace, savedPlace, watchLocation } from './sensors';
@@ -439,6 +439,7 @@ ui.removeB.addEventListener('click', () => {
 ui.freezeBtn.addEventListener('click', () => {
   if (frozen) {
     frozen = null;
+    resetZoom();
   } else {
     const q = orientation.screenQ();
     const image = camera.snapshot();
@@ -450,6 +451,7 @@ ui.freezeBtn.addEventListener('click', () => {
     frozen = { image: image ?? document.createElement('canvas'), screenQ: q, frame };
     if (!image) frozen.image.width = 0;
   }
+  orientation.dragPaused = !!frozen;
   ui.freezeBtn.classList.toggle('on', !!frozen);
   ui.freezeBtn.textContent = frozen ? 'Frozen' : 'Freeze';
 });
@@ -590,6 +592,73 @@ setInterval(() => {
   fovMotion.tick(performance.now(), orientation.relativeScreenQ(), orientation.relativeSpeed(), grabGray);
 }, 100);
 
+// ---------- Zoom (frozen view only) ----------
+
+// Display-space transform p → p·z + t, applied on top of the cover fit.
+const zoom = { z: 1, tx: 0, ty: 0 };
+const MAX_ZOOM = 8;
+
+function resetZoom(): void {
+  zoom.z = 1;
+  zoom.tx = zoom.ty = 0;
+}
+
+function zoomed(c: Cover): Cover {
+  return { scale: c.scale * zoom.z, ox: c.ox * zoom.z + zoom.tx, oy: c.oy * zoom.z + zoom.ty };
+}
+
+/** Scale by k about display point (mx, my), then move by (dx, dy); keep the screen covered. */
+function zoomBy(k: number, mx: number, my: number, dx = 0, dy = 0): void {
+  const z = Math.max(1, Math.min(MAX_ZOOM, zoom.z * k));
+  k = z / zoom.z;
+  zoom.z = z;
+  zoom.tx = k * (zoom.tx - mx) + mx + dx;
+  zoom.ty = k * (zoom.ty - my) + my + dy;
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  zoom.tx = Math.min(0, Math.max(w - w * z, zoom.tx));
+  zoom.ty = Math.min(0, Math.max(h - h * z, zoom.ty));
+}
+
+function enableZoom(el: HTMLElement): void {
+  const pts = new Map<number, { x: number; y: number }>();
+  const pinch = () => {
+    const [a, b] = [...pts.values()];
+    return { mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) };
+  };
+  el.addEventListener('pointerdown', (e) => {
+    if (!frozen) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!frozen || !pts.has(e.pointerId)) return;
+    if (pts.size === 2) {
+      const before = pinch();
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const after = pinch();
+      if (before.d > 0) zoomBy(after.d / before.d, before.mx, before.my, after.mx - before.mx, after.my - before.my);
+    } else if (pts.size === 1) {
+      // One finger pans the zoomed picture.
+      const last = pts.get(e.pointerId)!;
+      zoomBy(1, 0, 0, e.clientX - last.x, e.clientY - last.y);
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+  });
+  const up = (e: PointerEvent) => pts.delete(e.pointerId);
+  el.addEventListener('pointerup', up);
+  el.addEventListener('pointercancel', up);
+  // Trackpad pinch and ctrl/⌘-scroll arrive as wheel events.
+  el.addEventListener(
+    'wheel',
+    (e) => {
+      if (!frozen) return;
+      e.preventDefault();
+      zoomBy(Math.exp(-e.deltaY / 200), e.clientX, e.clientY);
+    },
+    { passive: false },
+  );
+}
+
 // ---------- Render loop ----------
 
 // The sun moves 1/240° per second: computing it once a second is plenty for drawing.
@@ -637,7 +706,7 @@ function frameLoop(): void {
   }
 
   const frame = frozen?.frame ?? camera.frame() ?? virtualFrame();
-  const cover = coverFit(frame, dw, dh);
+  const cover = zoomed(coverFit(frame, dw, dh));
   if (frozen && frozen.image.width) {
     ctx.drawImage(frozen.image, cover.ox, cover.oy, frame.w * cover.scale, frame.h * cover.scale);
   } else if (frozen) {
@@ -760,6 +829,7 @@ syncDateInputs();
 setupSliders();
 updateFovUi();
 orientation.enableDrag(canvas);
+enableZoom(canvas);
 if (place) onPlaceChanged();
 requestAnimationFrame(frameLoop);
 autoStart();

@@ -73,10 +73,13 @@ export class Orientation {
   }
 
   /** Fallback when there is no sensor: drag to look around. */
+  /** Set while the view is frozen, so dragging zooms the picture instead of turning the view. */
+  dragPaused = false;
+
   enableDrag(el: HTMLElement): void {
     let last: { x: number; y: number } | null = null;
     el.addEventListener('pointerdown', (e) => {
-      if (this.kind !== 'none' && this.kind !== 'drag') return;
+      if (this.dragPaused || (this.kind !== 'none' && this.kind !== 'drag')) return;
       last = { x: e.clientX, y: e.clientY };
     });
     window.addEventListener('pointerup', () => (last = null));
