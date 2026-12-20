@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { declinationTable, declinationCrossings, daysWithin, solstices, sunPath, sunPosition, indexOfDay } from '../src/astro';
+import { declinationAt, declinationTable, declinationCrossings, daysWithin, solstices, sunPath, sunPosition, indexOfDay } from '../src/astro';
 import { correctedQ, project, unproject, viewDir } from '../src/camera-model';
 import { DEG, Quat, axisAngle, azAltFromDir, dirFromAzAlt, fromDeviceEuler, mul } from '../src/quat';
 import { SunLock, detectSun } from '../src/sunlock';
@@ -9,6 +9,17 @@ declare const process: { env: Record<string, string | undefined> };
 // Tests run with TZ=UTC (see package.json), so local days are UTC days.
 
 describe('astro', () => {
+  it('recovers the day\'s declination from any point on its sun path', () => {
+    const place = { lat: 40, lon: -100, alt: 0 };
+    const table = declinationTable(2026);
+    for (const day of [{ y: 2026, m: 1, d: 10 }, { y: 2026, m: 5, d: 21 }, { y: 2026, m: 8, d: 23 }]) {
+      const noonDec = table[indexOfDay(day)];
+      for (const p of sunPath(place, day, 60).filter((p) => p.alt > 2)) {
+        // The declination drifts up to ~0.2° within a day around the equinoxes.
+        expect(Math.abs(declinationAt(place.lat, p.az, p.alt) - noonDec)).toBeLessThan(0.3);
+      }
+    }
+  });
   it('puts the sun near the zenith at the equator at the March equinox, solar noon', () => {
     const s = sunPosition({ lat: 0, lon: 0, alt: 0 }, new Date(Date.UTC(2024, 2, 20, 12, 7)));
     expect(s.alt).toBeGreaterThan(89);

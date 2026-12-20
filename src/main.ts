@@ -3,6 +3,7 @@ import {
   Day,
   PathPoint,
   dayFromIndex,
+  declinationAt,
   dayOf,
   daysInYear,
   declinationTable,
@@ -16,8 +17,8 @@ import {
 } from './astro';
 import { Camera } from './camera';
 import { Cover, Frame, correctedQ, coverFit, focalPx, project, unproject } from './camera-model';
-import { DEG, Quat, Vec3, dirFromAzAlt, rotate } from './quat';
-import { Labels, View, drawCompass, drawDetectedSun, drawPath, drawSun } from './render';
+import { DEG, Quat, Vec3, azAltFromDir, dirFromAzAlt, rotate } from './quat';
+import { Labels, View, displayPoint, drawCompass, drawDetectedSun, drawPath, drawSun } from './render';
 import { Fix, Orientation, savePlace, savedPlace, watchLocation } from './sensors';
 import { SunLock, detectSun, luminance } from './sunlock';
 import { FovFromMotion, toGray } from './fovmotion';
@@ -106,6 +107,7 @@ interface PathSet {
   decDay: Day;
 }
 let paths: PathSet | null = null;
+let lastView: View | null = null; // the view last drawn, for hit-testing touches
 const dayPaths = new Map<string, PathPoint[]>(); // measurement paths by day, small cache
 let declTable: { year: number; table: number[] } | null = null;
 
@@ -419,12 +421,13 @@ function afterDateChange(): void {
   }
 }
 
-ui.measureBtn.addEventListener('click', () => {
-  measuring = !measuring;
+function setMeasuring(on: boolean): void {
+  measuring = on;
   ui.measure.hidden = !measuring;
   ui.measureBtn.classList.toggle('on', measuring);
   if (measuring) updateMeasureUi();
-});
+}
+ui.measureBtn.addEventListener('click', () => setMeasuring(!measuring));
 ui.sliderA.addEventListener('input', updateMeasureUi);
 ui.sliderB.addEventListener('input', updateMeasureUi);
 ui.addB.addEventListener('click', () => {
@@ -592,6 +595,106 @@ setInterval(() => {
   fovMotion.tick(performance.now(), orientation.relativeScreenQ(), orientation.relativeSpeed(), grabGray);
 }, 100);
 
+// ---------- Dragging paths ----------
+
+// A and B can be dragged straight on the view; grabbing today's path starts A there.
+const GRAB_PX = 26;
+
+/** Distance in display pixels from (x, y) to a drawn path. */
+function distToPath(v: View, pts: PathPoint[], x: number, y: number): number {
+  let best = Infinity;
+  let prev: [number, number] | null = null;
+  for (const p of pts) {
+    const d = displayPoint(v, dirFromAzAlt(p.az, p.alt));
+    if (d && prev && Math.hypot(d[0] - prev[0], d[1] - prev[1]) < 400) {
+      const [ax, ay] = prev;
+      const dx = d[0] - ax;
+      const dy = d[1] - ay;
+      const len2 = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2));
+      best = Math.min(best, Math.hypot(x - ax - t * dx, y - ay - t * dy));
+    }
+    prev = d;
+  }
+  return best;
+}
+
+/** Which line a touch at (x, y) grabs, if any. */
+function lineAt(x: number, y: number): 'a' | 'b' | 'main' | null {
+  const v = lastView;
+  if (!v || !place) return null;
+  const cands: ['a' | 'b' | 'main', PathPoint[] | null][] = [];
+  if (measuring) {
+    cands.push(['a', measurePath(Number(ui.sliderA.value))]);
+    if (useB) cands.push(['b', measurePath(Number(ui.sliderB.value))]);
+  }
+  cands.push(['main', paths?.main ?? null]);
+  let best: 'a' | 'b' | 'main' | null = null;
+  let bestD = GRAB_PX;
+  for (const [name, pts] of cands) {
+    if (!pts) continue;
+    const d = distToPath(v, pts, x, y);
+    if (d < bestD) [best, bestD] = [name, d];
+  }
+  return best;
+}
+
+/** Slider value whose path runs through display point (x, y). */
+function sliderAt(x: number, y: number): number | null {
+  const v = lastView;
+  if (!v || !place) return null;
+  const px: [number, number] = [(x - v.cover.ox) / v.cover.scale, (y - v.cover.oy) / v.cover.scale];
+  const { az, alt } = azAltFromDir(unproject(v.q, px, v.frame, v.fov));
+  const t = ensureDeclTable();
+  const lo = Math.min(...t);
+  const hi = Math.max(...t);
+  const dec = declinationAt(place.lat, az, alt);
+  return Math.max(0, Math.min(SLIDER_MAX, ((dec - lo) / (hi - lo)) * SLIDER_MAX));
+}
+
+function enableLineDrag(el: HTMLElement): void {
+  let drag: { id: number; slider: HTMLInputElement } | null = null;
+  const move = (x: number, y: number) => {
+    const val = drag && sliderAt(x, y);
+    if (!drag || val === null) return;
+    drag.slider.value = String(val);
+    updateMeasureUi();
+  };
+  el.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (drag) {
+        e.stopImmediatePropagation(); // one line at a time; ignore extra fingers
+        return;
+      }
+      const hit = lineAt(e.clientX, e.clientY);
+      if (!hit) return;
+      e.stopImmediatePropagation();
+      if (hit === 'main') {
+        if (!measuring) setMeasuring(true);
+        drag = { id: e.pointerId, slider: ui.sliderA };
+      } else {
+        drag = { id: e.pointerId, slider: hit === 'a' ? ui.sliderA : ui.sliderB };
+      }
+      el.setPointerCapture(e.pointerId);
+      el.style.cursor = 'grabbing';
+      move(e.clientX, e.clientY);
+    },
+    { capture: true },
+  );
+  el.addEventListener('pointermove', (e) => {
+    if (drag?.id === e.pointerId) move(e.clientX, e.clientY);
+    else if (!drag && e.pointerType === 'mouse' && e.buttons === 0) el.style.cursor = lineAt(e.clientX, e.clientY) ? 'grab' : '';
+  });
+  const end = (e: PointerEvent) => {
+    if (drag?.id !== e.pointerId) return;
+    drag = null;
+    el.style.cursor = '';
+  };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+}
+
 // ---------- Zoom (frozen view only) ----------
 
 // Display-space transform p → p·z + t, applied on top of the cover fit.
@@ -733,6 +836,7 @@ function frameLoop(): void {
   ensurePaths();
   const q = correctedQ(screenQ, lock.correction);
   const view: View = { q, frame, fov: lock.fov, cover, dw, dh };
+  lastView = view;
 
   ui.heading.textContent = '';
 
@@ -828,6 +932,7 @@ function renderLegend(items: LegendItem[]): void {
 syncDateInputs();
 setupSliders();
 updateFovUi();
+enableLineDrag(canvas); // first, so a touch on a line isn't also a pan or a look-around
 orientation.enableDrag(canvas);
 enableZoom(canvas);
 if (place) onPlaceChanged();

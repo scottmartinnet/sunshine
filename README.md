@@ -30,15 +30,16 @@ included.
 **Measure** answers questions like *"on what date does the morning sun stop shining in
 my face through this window?"*
 
-- Slide **A** until its path touches the point you care about (the edge of the window,
-  a roofline). The slider moves the path evenly between its two extremes, the December
+- Drag a path onto the point you care about (the edge of the window, a roofline): the
+  line follows your finger. Grabbing today's path starts path **A** there. The **A**
+  slider does the same, moving the path evenly between its two extremes, the December
   and June solstices.
 - Every path happens on two dates a year, one on each side of the June solstice; both
   are shown.
 - Tap **+ B** for a second path. The dates when the sun's path lies between A and B are
-  shown as one or two date windows, e.g. *Mar 8 – Apr 20 and Aug 22 – Oct 4*.
+  shown as one or two date windows, e.g. *A–B: Mar 8 – Apr 20 (44d), Aug 22 – Oct 4 (44d)*.
 - **Freeze** holds the current camera picture and direction, so you can put the phone
-  down and adjust the sliders.
+  down and adjust the paths. Pinch to zoom in on the frozen picture.
 
 ## Accuracy
 

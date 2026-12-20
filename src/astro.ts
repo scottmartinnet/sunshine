@@ -22,6 +22,17 @@ export function sunPosition(p: Place, t: Date): SunPos {
   return { az: h.azimuth, alt: h.altitude };
 }
 
+/**
+ * The declination (degrees) of the sky point seen at azimuth `az`, apparent altitude `alt`
+ * from latitude `lat`: the declination whose daily path passes through that point.
+ */
+export function declinationAt(lat: number, az: number, alt: number): number {
+  const D = Math.PI / 180;
+  const h = (alt + A.InverseRefraction('normal', alt)) * D; // undo refraction, as paths include it
+  const s = Math.sin(lat * D) * Math.sin(h) + Math.cos(lat * D) * Math.cos(h) * Math.cos(az * D);
+  return Math.asin(Math.max(-1, Math.min(1, s))) / D;
+}
+
 /** Local calendar day (device time zone). */
 export interface Day {
   y: number;
