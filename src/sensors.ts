@@ -175,7 +175,7 @@ export function screenAngle(): number {
 export interface Fix extends Place {
   accuracy: number | null;
   altKnown: boolean;
-  source: 'gps' | 'saved' | 'manual';
+  source: 'gps' | 'saved';
 }
 
 const PLACE_KEY = 'sunshine.place';
@@ -183,8 +183,9 @@ const PLACE_KEY = 'sunshine.place';
 export function savedPlace(): Fix | null {
   try {
     const p = JSON.parse(localStorage.getItem(PLACE_KEY) ?? 'null');
-    if (p && typeof p.lat === 'number' && typeof p.lon === 'number') {
-      return { lat: p.lat, lon: p.lon, alt: p.alt ?? 0, accuracy: null, altKnown: !!p.altKnown, source: p.source === 'manual' ? 'manual' : 'saved' };
+    // Only a last-known GPS fix (older versions could save a typed-in location: ignore those).
+    if (p && typeof p.lat === 'number' && typeof p.lon === 'number' && p.source !== 'manual') {
+      return { lat: p.lat, lon: p.lon, alt: p.alt ?? 0, accuracy: null, altKnown: !!p.altKnown, source: 'saved' };
     }
   } catch {
     /* ignore */

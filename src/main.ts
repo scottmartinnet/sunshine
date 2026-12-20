@@ -53,10 +53,6 @@ const ui = {
   fovTurns: $('fovTurns'),
   fovDiag: $('fovDiag'),
   resetLock: $<HTMLButtonElement>('resetLock'),
-  lat: $<HTMLInputElement>('lat'),
-  lon: $<HTMLInputElement>('lon'),
-  setPlace: $<HTMLButtonElement>('setPlace'),
-  useGps: $<HTMLButtonElement>('useGps'),
   diag: $('diag'),
   closeSettings: $<HTMLButtonElement>('closeSettings'),
   start: $('start'),
@@ -94,7 +90,6 @@ if (fovSetting.source === 'motion') lock.setFovPrior(fovSetting.fov, MEASURED_FO
 const fovMotion = new FovFromMotion();
 
 let place: Fix | null = savedPlace();
-let manualPlace = place?.source === 'manual';
 let live = true; // date/time follow the clock
 let selected = new Date();
 let measuring = false;
@@ -316,13 +311,12 @@ ui.startBtn.addEventListener('click', async () => {
 
   watchLocation(
     (f) => {
-      if (manualPlace) return;
       place = f;
       savePlace(f);
       onPlaceChanged();
     },
     (msg) => {
-      if (!place) toast(`${msg} Set a location in Settings (⚙).`, 6000);
+      if (!place) toast(`${msg} The sun's position needs your location.`, 6000);
     },
   );
 
@@ -425,10 +419,6 @@ ui.freezeBtn.addEventListener('click', () => {
 ui.settingsBtn.addEventListener('click', () => {
   ui.settings.hidden = false;
   updateFovUi();
-  if (place) {
-    ui.lat.value = place.lat.toFixed(5);
-    ui.lon.value = place.lon.toFixed(5);
-  }
   ui.diag.textContent = `Orientation: ${orientation.kind} · declination ${orientation.declinationDeg.toFixed(1)}° · ${camera.frame() ? `video ${camera.frame()!.w}×${camera.frame()!.h}` : 'no camera'}`;
 });
 // Diagnostics in Settings are off unless asked for; the choice is remembered.
@@ -471,23 +461,6 @@ ui.resetLock.addEventListener('click', () => {
   lock.reset();
   toast('Sun lock reset; using the raw compass.');
 });
-ui.setPlace.addEventListener('click', () => {
-  const lat = Number(ui.lat.value);
-  const lon = Number(ui.lon.value);
-  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180 || ui.lat.value === '' || ui.lon.value === '') {
-    toast('Enter a latitude (−90…90) and longitude (−180…180).');
-    return;
-  }
-  manualPlace = true;
-  place = { lat, lon, alt: 0, altKnown: false, accuracy: null, source: 'manual' };
-  savePlace(place);
-  onPlaceChanged();
-});
-ui.useGps.addEventListener('click', () => {
-  manualPlace = false;
-  toast('Using GPS when available.');
-});
-
 // ---------- Sun lock: detection ----------
 
 const det = document.createElement('canvas');
