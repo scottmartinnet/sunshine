@@ -3,12 +3,28 @@ import { declinationAt, declinationTable, declinationCrossings, daysWithin, sols
 import { correctedQ, project, unproject, viewDir } from '../src/camera-model';
 import { DEG, Quat, axisAngle, azAltFromDir, dirFromAzAlt, fromDeviceEuler, mul } from '../src/quat';
 import { SunLock, detectSun } from '../src/sunlock';
+import { horizonCrossings } from '../src/render';
+import * as Astro from 'astronomy-engine';
 
 declare const process: { env: Record<string, string | undefined> };
 
 // Tests run with TZ=UTC (see package.json), so local days are UTC days.
 
 describe('astro', () => {
+  it('finds sunrise and sunset on a path within a minute of the standard times', () => {
+    const place = { lat: 40.7, lon: -74, alt: 0 };
+    const obs = new Astro.Observer(place.lat, place.lon, 0);
+    for (const day of [{ y: 2026, m: 0, d: 15 }, { y: 2026, m: 5, d: 21 }, { y: 2026, m: 9, d: 3 }]) {
+      const start = new Date(day.y, day.m, day.d);
+      const xs = horizonCrossings(sunPath(place, day));
+      const rise = xs.find((x) => x.rising)!;
+      const set = xs.find((x) => !x.rising)!;
+      const stdRise = Astro.SearchRiseSet(Astro.Body.Sun, obs, +1, start, 1)!.date;
+      const stdSet = Astro.SearchRiseSet(Astro.Body.Sun, obs, -1, start, 1)!.date;
+      expect(Math.abs(rise.t.getTime() - stdRise.getTime())).toBeLessThan(60000);
+      expect(Math.abs(set.t.getTime() - stdSet.getTime())).toBeLessThan(60000);
+    }
+  });
   it('recovers the day\'s declination from any point on its sun path', () => {
     const place = { lat: 40, lon: -100, alt: 0 };
     const table = declinationTable(2026);

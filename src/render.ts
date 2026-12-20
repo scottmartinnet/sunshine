@@ -188,6 +188,8 @@ export interface PathStyle {
   hours?: boolean;
   /** Label priority for this path's hour numbers (higher wins when they collide). */
   hourPriority?: number;
+  /** Label sunrise and sunset (hh:mm) where the path crosses the horizon. */
+  riseSet?: boolean;
 }
 
 /** Opacity of the part of a path below the horizon (night). */
@@ -229,6 +231,31 @@ export function drawPath(ctx: CanvasRenderingContext2D, v: View, pts: PathPoint[
   haloStroke(ctx, s.color, s.width);
   ctx.setLineDash([]);
 
+  if (s.riseSet) {
+    for (const c of horizonCrossings(pts)) {
+      const q = displayPoint(v, dirFromAzAlt(c.az, H));
+      if (!q || q[0] < -20 || q[0] > v.dw + 20 || q[1] < -20 || q[1] > v.dh + 20) continue;
+      // A short upright tick on the horizon, with the time below it.
+      ctx.beginPath();
+      ctx.moveTo(q[0], q[1] - 7);
+      ctx.lineTo(q[0], q[1] + 7);
+      haloStroke(ctx, s.color, 2);
+      labels.reserve({ x0: q[0] - 3, y0: q[1] - 8, x1: q[0] + 3, y1: q[1] + 8 });
+      labels.add({
+        text: fmtTime(c.t),
+        size: 13,
+        weight: 700,
+        color: s.color,
+        pill: true,
+        priority: (s.hourPriority ?? 50) + 5,
+        at: [
+          [q[0], q[1] + 20],
+          [q[0], q[1] - 20],
+        ],
+      });
+    }
+  }
+
   if (s.hours) {
     const r = s.width + 1.5;
     for (const up of [false, true]) {
@@ -266,7 +293,35 @@ export function drawPath(ctx: CanvasRenderingContext2D, v: View, pts: PathPoint[
   ctx.restore();
 }
 
-const H = -0.8; // apparent horizon for the sun's centre (refraction + radius), degrees
+// Sunrise and sunset are when the sun's upper edge meets the horizon. Path altitudes are
+// apparent (refraction already included), so that is the centre at minus its radius.
+const H = -0.2666;
+
+const timeFmt = new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+/** Local clock time to the nearest minute, 24-hour, like the hour marks. */
+export function fmtTime(t: Date): string {
+  return timeFmt.format(new Date(Math.round(t.getTime() / 60000) * 60000));
+}
+
+/** Where and when a path crosses the horizon: sunrise (rising) and sunset, by interpolation. */
+export function horizonCrossings(pts: PathPoint[]): { t: Date; az: number; rising: boolean }[] {
+  const out: { t: Date; az: number; rising: boolean }[] = [];
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1];
+    const b = pts[i];
+    if (a.alt >= H === b.alt >= H) continue;
+    const f = (H - a.alt) / (b.alt - a.alt);
+    let daz = b.az - a.az;
+    if (daz > 180) daz -= 360;
+    if (daz < -180) daz += 360;
+    out.push({
+      t: new Date(a.t.getTime() + (b.t.getTime() - a.t.getTime()) * f),
+      az: (a.az + daz * f + 360) % 360,
+      rising: b.alt > a.alt,
+    });
+  }
+  return out;
+}
 
 function horizonCross(a: PathPoint, b: PathPoint): Vec3 {
   const t = (H - a.alt) / (b.alt - a.alt);
