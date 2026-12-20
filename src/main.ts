@@ -554,6 +554,7 @@ window.addEventListener('resize', resize);
 resize();
 
 let lastMinute = -1;
+let lockShown: boolean | null = null;
 function frameLoop(): void {
   requestAnimationFrame(frameLoop);
   const dw = window.innerWidth;
@@ -586,9 +587,15 @@ function frameLoop(): void {
 
   const screenQ = frozen?.screenQ ?? orientation.screenQ();
   const state = lock.state();
-  ui.lock.className = `lock ${state}`;
-  ui.lock.textContent =
-    state === 'locked' ? 'Sun lock: locked to the sun' : state === 'corrected' ? 'Sun lock: holding correction' : 'Raw compass (point at the sun to lock)';
+  // Locked once the sun has corrected the compass (and still holding that correction).
+  const on = state !== 'compass';
+  if (on !== lockShown) {
+    lockShown = on;
+    ui.lock.classList.toggle('on', on);
+    const text = on ? 'Locked to the sun' : 'Not locked: point the camera at the sun';
+    ui.lock.setAttribute('aria-label', text);
+    ui.lock.title = text;
+  }
 
   if (!screenQ || !place) {
     ui.heading.textContent = !place ? 'Waiting for location…' : 'Waiting for orientation…';

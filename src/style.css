@@ -84,17 +84,46 @@ button.on {
   color: #000;
   border-color: #ffd23f;
 }
-.lock {
-  font-weight: 600;
+.inforow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
-.lock.locked {
+.inforow #legend {
+  flex: 1;
+  margin-top: 0;
+}
+.lock {
+  flex: 0 0 auto;
+  display: flex;
+  margin-left: auto;
+}
+.lock svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.lock circle {
+  fill: currentColor;
+  stroke: none;
+}
+/* Unlocked: open shackle, amber. Locked: closed shackle, green. */
+.lock .shackle-closed {
+  display: none;
+}
+.lock {
+  color: #ffcf7a;
+}
+.lock.on {
   color: #6dff8a;
 }
-.lock.corrected {
-  color: #b9f5c6;
+.lock.on .shackle-closed {
+  display: inline;
 }
-.lock.compass {
-  color: #ffcf7a;
+.lock.on .shackle-open {
+  display: none;
 }
 .mrow {
   display: grid;
