@@ -108,12 +108,12 @@ button.on {
   stroke-width: 2;
   stroke-linecap: round;
 }
-/* Not locked: hollow amber sun. Locked: filled green sun. */
+/* Not locked: hollow grey sun. Locked: filled sun-yellow sun. */
 .lock {
-  color: #ffcf7a;
+  color: #9aa3ad;
 }
 .lock.is-locked {
-  color: #6dff8a;
+  color: #ffd23f;
 }
 .lock.is-locked .disc {
   fill: currentColor;
