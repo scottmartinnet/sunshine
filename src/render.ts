@@ -304,10 +304,10 @@ export function drawCompass(ctx: CanvasRenderingContext2D, v: View, labels: Labe
 }
 
 /** The sun marker, or an arrow at the screen edge pointing toward it. Reserves its area from labels. */
-export function drawSun(ctx: CanvasRenderingContext2D, v: View, az: number, alt: number, locked: boolean, labels: Labels): void {
+export function drawSun(ctx: CanvasRenderingContext2D, v: View, az: number, alt: number, labels: Labels): void {
   const d = dirFromAzAlt(az, alt);
   const p = displayPoint(v, d);
-  const color = locked ? '#6dff8a' : '#ffd23f';
+  const color = '#ffd23f';
   const up = alt >= H;
   ctx.save();
   ctx.globalAlpha = up ? 1 : 0.6;
@@ -351,5 +351,23 @@ export function drawSun(ctx: CanvasRenderingContext2D, v: View, az: number, alt:
     ctx.fill();
     labels.add({ text: up ? 'sun' : 'sun (below horizon)', size: 11, weight: 700, color, alpha: up ? 1 : 0.8, pill: false, priority: 95, at: [[x - Math.cos(ang) * 22, y - Math.sin(ang) * 22]] });
   }
+  ctx.restore();
+}
+
+/**
+ * Where the camera sees the sun: a circle at the detected bright blob, sized to it
+ * (`radius` is its angular radius, radians). Drawn in white so it reads apart from the
+ * predicted sun marker; when locked the two should sit on top of each other.
+ */
+export function drawDetectedSun(ctx: CanvasRenderingContext2D, v: View, dir: Vec3, radius: number): void {
+  const p = displayPoint(v, dir);
+  if (!p) return;
+  const f = focalPx(v.frame, v.fov) * v.cover.scale;
+  // At least just outside the marker's rays (25 px), so when aligned it rings the marker.
+  const r = Math.max(29, f * Math.tan(radius));
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(p[0], p[1], r, 0, Math.PI * 2);
+  haloStroke(ctx, '#ffffff', 2);
   ctx.restore();
 }
