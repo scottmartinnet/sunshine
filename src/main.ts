@@ -188,8 +188,9 @@ function dayPath(index: number): PathPoint[] | null {
 }
 
 /** The path for a slider position: blended between the two days around the first matching date, so it moves smoothly. */
-function measurePath(value: number): PathPoint[] | null {
-  const x = declinationCrossings(ensureDeclTable(), sliderDec(value))[0];
+function measurePath(value: number, pick = 0): PathPoint[] | null {
+  const xs = declinationCrossings(ensureDeclTable(), sliderDec(value));
+  const x = xs[Math.min(pick, xs.length - 1)];
   if (x === undefined) return null;
   const i = Math.floor(x);
   const f = x - i;
@@ -206,13 +207,47 @@ function measurePath(value: number): PathPoint[] | null {
   });
 }
 
-/** The dates (one or two) whose sun path matches a slider position. */
-function sliderDates(value: number): string {
+/** Which of its two dates each measurement path shows hour marks and times for. */
+const pick = { a: 0, b: 0 };
+
+function matchNames(value: number): string[] {
   const y = measureYear();
-  const xs = declinationCrossings(ensureDeclTable(), sliderDec(value));
-  const names = xs.map((x) => fmtDay(dayFromIndex(y, Math.round(x))));
-  if (names.length === 1) return `${names[0]} (solstice)`;
-  return names.join(' · ');
+  return declinationCrossings(ensureDeclTable(), sliderDec(value)).map((x) => fmtDay(dayFromIndex(y, Math.round(x))));
+}
+
+/** The matching dates as tappable chips; the picked one is highlighted. */
+function renderDateChips(el: HTMLElement, value: number, line: 'a' | 'b'): void {
+  const names = matchNames(value);
+  const key = `${names.join('|')}|${pick[line]}`;
+  if (el.dataset.key === key) return;
+  el.dataset.key = key;
+  if (names.length < 2) {
+    el.textContent = names.length ? `${names[0]} (solstice)` : '';
+    return;
+  }
+  const chosen = Math.min(pick[line], names.length - 1);
+  el.replaceChildren(
+    ...names.map((n, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = i === chosen ? 'chip on' : 'chip';
+      b.textContent = n;
+      b.title = i === chosen ? 'Hour marks and times are for this date' : 'Show hour marks and times for this date';
+      b.addEventListener('click', () => {
+        pick[line] = i;
+        updateMeasureUi();
+      });
+      return b;
+    }),
+  );
+}
+
+/** Legend text for a measurement path: the date its times are for, then the other. */
+function legendDates(value: number, line: 'a' | 'b'): string {
+  const names = matchNames(value);
+  if (names.length < 2) return names.length ? `${names[0]} (solstice)` : '';
+  const chosen = Math.min(pick[line], names.length - 1);
+  return `${names[chosen]} (also ${names[1 - chosen]})`;
 }
 
 // ---------- UI updates ----------
@@ -237,8 +272,12 @@ function updateMeasureUi(): void {
   const b = Number(ui.sliderB.value);
   ui.rowB.hidden = !useB;
   ui.addB.hidden = useB;
-  ui.labelA.textContent = sliderDates(a);
-  ui.labelB.textContent = useB ? sliderDates(b) : '';
+  renderDateChips(ui.labelA, a, 'a');
+  if (useB) renderDateChips(ui.labelB, b, 'b');
+  else {
+    ui.labelB.replaceChildren();
+    delete ui.labelB.dataset.key;
+  }
   if (useB) {
     const y = measureYear();
     const da = sliderDec(a);
@@ -721,8 +760,8 @@ function lineAt(x: number, y: number): 'a' | 'b' | 'main' | null {
   if (!v || !place) return null;
   const cands: ['a' | 'b' | 'main', PathPoint[] | null][] = [];
   if (measuring) {
-    cands.push(['a', measurePath(Number(ui.sliderA.value))]);
-    if (useB) cands.push(['b', measurePath(Number(ui.sliderB.value))]);
+    cands.push(['a', measurePath(Number(ui.sliderA.value), pick.a)]);
+    if (useB) cands.push(['b', measurePath(Number(ui.sliderB.value), pick.b)]);
   }
   cands.push(['main', paths?.main ?? null]);
   let best: 'a' | 'b' | 'main' | null = null;
@@ -964,17 +1003,17 @@ function frameLoop(): void {
   }
   if (measuring) {
     const va = Number(ui.sliderA.value);
-    const a = measurePath(va);
+    const a = measurePath(va, pick.a);
     if (a) {
       drawPath(ctx, view, a, { color: COLORS.a, width: 2.5, hours: true, riseSet: true, hourPriority: 40 }, labels);
-      legend.push({ color: COLORS.a, text: `A · ${sliderDates(va)}` });
+      legend.push({ color: COLORS.a, text: `A · ${legendDates(va, 'a')}` });
     }
     if (useB) {
       const vb = Number(ui.sliderB.value);
-      const b = measurePath(vb);
+      const b = measurePath(vb, pick.b);
       if (b) {
         drawPath(ctx, view, b, { color: COLORS.b, width: 2.5, hours: true, riseSet: true, hourPriority: 40 }, labels);
-        legend.push({ color: COLORS.b, text: `B · ${sliderDates(vb)}` });
+        legend.push({ color: COLORS.b, text: `B · ${legendDates(vb, 'b')}` });
       }
     }
   }
