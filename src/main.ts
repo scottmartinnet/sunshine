@@ -52,7 +52,6 @@ const ui = {
   fovAuto: $<HTMLButtonElement>('fovAuto'),
   fovTurns: $('fovTurns'),
   fovDiag: $('fovDiag'),
-  resetLock: $<HTMLButtonElement>('resetLock'),
   diag: $('diag'),
   closeSettings: $<HTMLButtonElement>('closeSettings'),
   start: $('start'),
@@ -456,10 +455,6 @@ ui.lock.addEventListener('click', () => {
         : "Sun lock: off. Paths are placed using the phone's compass, which can be off by 10° or more. Point the camera at the sun to lock them to it.",
     7000,
   );
-});
-ui.resetLock.addEventListener('click', () => {
-  lock.reset();
-  toast('Sun lock reset; using the raw compass.');
 });
 // ---------- Sun lock: detection ----------
 
