@@ -293,41 +293,75 @@ setInterval(() => {
 
 // ---------- Start / permissions ----------
 
-ui.startBtn.addEventListener('click', async () => {
-  ui.startBtn.disabled = true;
-  const problems: string[] = [];
+let started = false;
 
-  // iOS needs the orientation permission requested directly in the tap handler.
-  const orientOk = await orientation.requestPermission();
-  if (!orientOk) problems.push('Motion access denied: drag the view to look around.');
+/**
+ * Start sensors, camera and location. From the Start button (a user gesture) it also asks
+ * for motion access, which iOS only allows from a tap. Without a gesture (permissions
+ * already granted), motion listeners start directly; if iOS then sends no motion events,
+ * the Start screen comes back with a one-tap prompt for motion only.
+ */
+async function begin(fromTap: boolean): Promise<void> {
+  const problems: string[] = [];
+  if (fromTap) {
+    const orientOk = await orientation.requestPermission();
+    if (!orientOk) problems.push('Motion access denied: drag the view to look around.');
+  }
   orientation.start();
 
-  try {
-    await camera.start();
-  } catch {
-    problems.push('No camera: paths are drawn over a plain sky.');
+  if (!started) {
+    started = true;
+    try {
+      await camera.start();
+    } catch {
+      problems.push('No camera: paths are drawn over a plain sky.');
+    }
+    watchLocation(
+      (f) => {
+        place = f;
+        savePlace(f);
+        onPlaceChanged();
+      },
+      (msg) => {
+        if (!place) toast(`${msg} The sun's position needs your location.`, 6000);
+      },
+    );
   }
-
-  watchLocation(
-    (f) => {
-      place = f;
-      savePlace(f);
-      onPlaceChanged();
-    },
-    (msg) => {
-      if (!place) toast(`${msg} The sun's position needs your location.`, 6000);
-    },
-  );
 
   requestWakeLock();
   ui.start.hidden = true;
   if (problems.length) toast(problems.join(' '), 6000);
 
-  // Desktop browsers often have no orientation sensor even when permission "succeeds".
   setTimeout(() => {
-    if (orientation.kind === 'none') toast('No motion sensor found: drag the view to look around.', 5000);
-  }, 2500);
+    if (orientation.kind !== 'none') return;
+    if (!fromTap && orientation.needsTap()) {
+      // iOS: motion needs a tap on every visit.
+      ui.startMsg.textContent = 'Tap to turn on motion.';
+      ui.startBtn.textContent = 'Continue';
+      ui.startBtn.disabled = false;
+      ui.start.hidden = false;
+    } else {
+      // Desktop browsers often have no orientation sensor even when permission "succeeds".
+      toast('No motion sensor found: drag the view to look around.', 5000);
+    }
+  }, 1500);
+}
+
+ui.startBtn.addEventListener('click', () => {
+  ui.startBtn.disabled = true;
+  begin(true);
 });
+
+/** Skip the Start screen when camera and location were already allowed on an earlier visit. */
+async function autoStart(): Promise<void> {
+  try {
+    const q = (name: string) => navigator.permissions.query({ name: name as PermissionName }).then((r) => r.state);
+    const [cam, geo] = await Promise.all([q('camera'), q('geolocation')]);
+    if (cam === 'granted' && geo === 'granted') await begin(false);
+  } catch {
+    /* Permissions API missing or doesn't know "camera": keep the Start screen */
+  }
+}
 
 async function requestWakeLock(): Promise<void> {
   const nav = navigator as Navigator & { wakeLock?: { request(type: 'screen'): Promise<unknown> } };
@@ -716,6 +750,7 @@ updateFovUi();
 orientation.enableDrag(canvas);
 if (place) onPlaceChanged();
 requestAnimationFrame(frameLoop);
+autoStart();
 
 // Exposed for debugging in the console.
 (window as unknown as { sunshine: unknown }).sunshine = { orientation, lock, camera, fovMotion, unproject };

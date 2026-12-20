@@ -34,7 +34,17 @@ export class Orientation {
     return 'DeviceOrientationEvent' in window;
   }
 
+  /** True where motion access must be requested from a tap (iOS). */
+  needsTap(): boolean {
+    const DOE = window.DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> };
+    return !!DOE && typeof DOE.requestPermission === 'function';
+  }
+
+  private listening = false;
+
   start(): void {
+    if (this.listening) return;
+    this.listening = true;
     const onAbs = (e: DeviceOrientationEvent) => {
       if (e.alpha == null || e.beta == null || e.gamma == null) return;
       this.kind = 'absolute';
