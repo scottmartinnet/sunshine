@@ -29,7 +29,7 @@ const ctx = canvas.getContext('2d')!;
 const ui = {
   heading: $('heading'),
   legend: $('legend'),
-  lock: $('lock'),
+  lock: $<HTMLButtonElement>('lock'),
   date: $<HTMLInputElement>('date'),
   time: $<HTMLInputElement>('time'),
   now: $<HTMLButtonElement>('now'),
@@ -447,6 +447,17 @@ ui.fovAuto.addEventListener('click', () => {
   fovMotion.onEstimate?.(0, fovMotion.estimates.length);
   updateFovUi();
 });
+ui.lock.addEventListener('click', () => {
+  const st = lock.state();
+  toast(
+    st === 'locked'
+      ? 'Sun lock: on. The camera sees the sun right now, and the paths are aligned to it.'
+      : st === 'corrected'
+        ? 'Sun lock: on. The camera saw the sun and the paths were aligned to it; that correction holds after the sun leaves the view.'
+        : "Sun lock: off. Paths are placed using the phone's compass, which can be off by 10° or more. Point the camera at the sun to lock them to it.",
+    7000,
+  );
+});
 ui.resetLock.addEventListener('click', () => {
   lock.reset();
   toast('Sun lock reset; using the raw compass.');
@@ -608,7 +619,7 @@ function frameLoop(): void {
   const on = state !== 'compass';
   if (on !== lockShown) {
     lockShown = on;
-    ui.lock.classList.toggle('on', on);
+    ui.lock.classList.toggle('is-locked', on);
     const text = on ? 'Locked to the sun' : 'Not locked: point the camera at the sun';
     ui.lock.setAttribute('aria-label', text);
     ui.lock.title = text;

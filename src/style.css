@@ -96,34 +96,27 @@ button.on {
 .lock {
   flex: 0 0 auto;
   display: flex;
-  margin-left: auto;
+  margin: -6px -6px -6px auto;
+  padding: 6px;
+  background: none;
+  border: none;
+  border-radius: 50%;
 }
 .lock svg {
   fill: none;
   stroke: currentColor;
   stroke-width: 2;
   stroke-linecap: round;
-  stroke-linejoin: round;
 }
-.lock circle {
-  fill: currentColor;
-  stroke: none;
-}
-/* Unlocked: open shackle, amber. Locked: closed shackle, green. */
-.lock .shackle-closed {
-  display: none;
-}
+/* Not locked: hollow amber sun. Locked: filled green sun. */
 .lock {
   color: #ffcf7a;
 }
-.lock.on {
+.lock.is-locked {
   color: #6dff8a;
 }
-.lock.on .shackle-closed {
-  display: inline;
-}
-.lock.on .shackle-open {
-  display: none;
+.lock.is-locked .disc {
+  fill: currentColor;
 }
 .mrow {
   display: grid;
