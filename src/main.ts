@@ -496,7 +496,14 @@ ui.fovAuto.addEventListener('click', () => {
   fovMotion.onEstimate?.(0, fovMotion.estimates.length);
   updateFovUi();
 });
+// Any toast goes away when tapped; the sun lock help also toggles from its icon.
+ui.toast.addEventListener('click', () => (ui.toast.hidden = true));
+let lockHelp = '';
 ui.lock.addEventListener('click', () => {
+  if (!ui.toast.hidden && ui.toast.textContent === lockHelp) {
+    ui.toast.hidden = true;
+    return;
+  }
   const st = lock.state();
   toast(
     st === 'locked'
@@ -506,6 +513,7 @@ ui.lock.addEventListener('click', () => {
         : "Sun lock: off. Paths are placed using the phone's compass, which can be off by 10° or more. Point the camera at the sun to lock them to it.",
     7000,
   );
+  lockHelp = ui.toast.textContent ?? '';
 });
 // ---------- Sun lock: detection ----------
 
