@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0b2547"/>
+      <stop offset="1" stop-color="#3a6ea5"/>
+    </linearGradient>
+    <clipPath id="tile"><rect width="512" height="512" rx="112"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="512" height="512" fill="url(#sky)"/>
+    <g stroke="#ffd23f" stroke-width="34" stroke-linecap="round"><line x1="420" y1="256" x2="478" y2="256"/><line x1="372" y1="372" x2="413" y2="413"/><line x1="256" y1="420" x2="256" y2="478"/><line x1="140" y1="372" x2="99" y2="413"/><line x1="92" y1="256" x2="34" y2="256"/><line x1="140" y1="140" x2="99" y2="99"/><line x1="256" y1="92" x2="256" y2="34"/><line x1="372" y1="140" x2="413" y2="99"/></g>
+    <circle cx="256" cy="256" r="124" fill="#ffd23f"/>
+    <path d="M-30 410 Q220 201 542 165" fill="none" stroke="#0b2547" stroke-opacity="0.45" stroke-width="46"/>
+    <path d="M-30 410 Q220 201 542 165" fill="none" stroke="#ffffff" stroke-width="24"/>
+  </g>
+</svg>
