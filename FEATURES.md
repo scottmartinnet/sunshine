@@ -36,13 +36,11 @@ Sunshine Compass (Dr. Ludger Bischofs), rebuilt as a mobile web page.
 10. **Measurement mode** — find the date the sun's path reaches a point in the scene
     (e.g. the edge of a window: the last morning the sun shines in your face).
     - Today's path stays drawn; one or two extra paths (A, B), each driven by its own
-      year control (slider or similar) spanning the whole year. Moving the control changes
-      the date; the path follows smoothly. The date is shown on the control and the path.
-    - Move the control until the path meets a visual point, then read off the date.
-    - With both A and B set, the span between them is shown as a date window
-      (e.g. "sun through this window: Mar 3 – Oct 9").
-    - Across a full year the path sweeps out and back (it turns around at each solstice), so
-      it meets a point on two dates; the control makes clear which one is set, and the
-      mirror date is shown alongside.
+      slider. A slider moves the path evenly from one extreme (December solstice) to the
+      other (June solstice), i.e. linearly in the sun's declination, not by calendar day.
+    - Each path shape occurs on two dates a year (one on each side of the June solstice);
+      both are shown for each slider, or one at a solstice.
+    - With both A and B set, the dates when the sun's path lies between them are shown as
+      one or two date windows (e.g. "Mar 8 – Apr 20 and Aug 22 – Oct 4").
     - Freeze: hold the current camera frame and orientation so you can put the phone down
       and adjust paths without keeping it aimed.

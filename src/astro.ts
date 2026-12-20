@@ -93,27 +93,39 @@ export function declinationTable(year: number): number[] {
 }
 
 /**
- * The other day of the same year whose sun path matches this one: the day with the same
- * declination on the opposite side of the solstice. Null near a solstice, where both sides meet.
+ * Where the noon declination crosses `dec` during the year: fractional day indexes, in
+ * date order. Usually two (one on each side of the June solstice); one at a solstice.
  */
-export function mirrorDay(table: number[], index: number): number | null {
-  const n = table.length;
-  const dec = table[index];
-  const rising = (i: number) => table[Math.min(i + 1, n - 1)] - table[Math.max(i - 1, 0)] > 0;
-  const branch = rising(index);
-  let best: number | null = null;
-  let bestErr = Infinity;
-  for (let i = 0; i < n; i++) {
-    if (rising(i) === branch) continue;
-    const err = Math.abs(table[i] - dec);
-    if (err < bestErr) {
-      bestErr = err;
-      best = i;
+export function declinationCrossings(table: number[], dec: number): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < table.length - 1; i++) {
+    const a = table[i] - dec;
+    const b = table[i + 1] - dec;
+    if (a === 0) out.push(i);
+    else if (a * b < 0) out.push(i + a / (a - b));
+  }
+  if (table[table.length - 1] === dec) out.push(table.length - 1);
+  // Merge touches at an extreme (the path turns there).
+  return out.filter((x, k) => k === 0 || x - out[k - 1] > 1.5);
+}
+
+/** Runs of days whose noon declination lies within [lo, hi], as inclusive [start, end] indexes. */
+export function daysWithin(table: number[], lo: number, hi: number): [number, number][] {
+  const runs: [number, number][] = [];
+  let start = -1;
+  for (let i = 0; i < table.length; i++) {
+    const inside = table[i] >= lo && table[i] <= hi;
+    if (inside && start < 0) start = i;
+    if (!inside && start >= 0) {
+      runs.push([start, i - 1]);
+      start = -1;
     }
   }
-  if (best === null) return null;
-  // Allow about one day's change in declination (max ~0.4°/day near the equinoxes).
-  if (bestErr > 0.45) return null;
-  if (Math.abs(best - index) <= 2) return null;
-  return best;
+  if (start >= 0) runs.push([start, table.length - 1]);
+  // A run through New Year: join the December end to the January start.
+  if (runs.length > 1 && runs[0][0] === 0 && runs[runs.length - 1][1] === table.length - 1) {
+    const last = runs.pop()!;
+    runs[0] = [last[0], runs[0][1]];
+  }
+  return runs;
 }

@@ -6,7 +6,8 @@ import {
   daysInYear,
   declinationTable,
   indexOfDay,
-  mirrorDay,
+  declinationCrossings,
+  daysWithin,
   sameDay,
   solstices,
   sunPath,
@@ -104,7 +105,7 @@ interface PathSet {
   decDay: Day;
 }
 let paths: PathSet | null = null;
-const measurePaths: { A: { key: string; pts: PathPoint[] } | null; B: { key: string; pts: PathPoint[] } | null } = { A: null, B: null };
+const dayPaths = new Map<string, PathPoint[]>(); // measurement paths by day, small cache
 let declTable: { year: number; table: number[] } | null = null;
 
 // ---------- Helpers ----------
@@ -144,15 +145,64 @@ function ensureDeclTable(): number[] {
   return declTable.table;
 }
 
-function measurePath(which: 'A' | 'B', index: number): PathPoint[] | null {
+// Measurement sliders sweep the sun's path evenly from the December solstice (0) to the
+// June solstice (SLIDER_MAX), i.e. linearly in the sun's declination.
+const SLIDER_MAX = 1000;
+
+function sliderDec(value: number): number {
+  const t = ensureDeclTable();
+  const lo = Math.min(...t);
+  const hi = Math.max(...t);
+  return lo + ((hi - lo) * value) / SLIDER_MAX;
+}
+
+function sliderForDay(index: number): number {
+  const t = ensureDeclTable();
+  const lo = Math.min(...t);
+  const hi = Math.max(...t);
+  return Math.round(((t[index] - lo) / (hi - lo)) * SLIDER_MAX);
+}
+
+function dayPath(index: number): PathPoint[] | null {
   if (!place) return null;
-  const day = dayFromIndex(measureYear(), index);
+  const n = daysInYear(measureYear());
+  const day = dayFromIndex(measureYear(), Math.max(0, Math.min(n - 1, index)));
   const key = `${placeKey()}|${day.y}-${day.m}-${day.d}`;
-  const cur = measurePaths[which];
-  if (cur?.key === key) return cur.pts;
-  const pts = sunPath(place, day, 5);
-  measurePaths[which] = { key, pts };
+  let pts = dayPaths.get(key);
+  if (!pts) {
+    pts = sunPath(place, day, 5);
+    dayPaths.set(key, pts);
+    if (dayPaths.size > 16) dayPaths.delete(dayPaths.keys().next().value!);
+  }
   return pts;
+}
+
+/** The path for a slider position: blended between the two days around the first matching date, so it moves smoothly. */
+function measurePath(value: number): PathPoint[] | null {
+  const x = declinationCrossings(ensureDeclTable(), sliderDec(value))[0];
+  if (x === undefined) return null;
+  const i = Math.floor(x);
+  const f = x - i;
+  const a = dayPath(i);
+  const b = dayPath(i + 1);
+  if (!a) return null;
+  if (!b || f < 1e-3 || a.length !== b.length) return a;
+  return a.map((p, k) => {
+    const q = b[k];
+    let daz = q.az - p.az;
+    if (daz > 180) daz -= 360;
+    if (daz < -180) daz += 360;
+    return { ...p, az: (p.az + daz * f + 360) % 360, alt: p.alt + (q.alt - p.alt) * f };
+  });
+}
+
+/** The dates (one or two) whose sun path matches a slider position. */
+function sliderDates(value: number): string {
+  const y = measureYear();
+  const xs = declinationCrossings(ensureDeclTable(), sliderDec(value));
+  const names = xs.map((x) => fmtDay(dayFromIndex(y, Math.round(x))));
+  if (names.length === 1) return `${names[0]} (solstice)`;
+  return names.join(' · ');
 }
 
 // ---------- UI updates ----------
@@ -164,32 +214,40 @@ function syncDateInputs(): void {
 }
 
 function setupSliders(): void {
+  for (const sl of [ui.sliderA, ui.sliderB]) sl.max = String(SLIDER_MAX);
   const n = daysInYear(measureYear());
-  for (const s of [ui.sliderA, ui.sliderB]) s.max = String(n - 1);
   const today = indexOfDay(dayOf(selected));
-  ui.sliderA.value = String(today);
-  ui.sliderB.value = String(Math.min(n - 1, today + 30));
+  ui.sliderA.value = String(sliderForDay(today));
+  ui.sliderB.value = String(sliderForDay(Math.min(n - 1, today + 30)));
   updateMeasureUi();
-}
-
-function sliderLabel(index: number): string {
-  const y = measureYear();
-  const mirror = mirrorDay(ensureDeclTable(), index);
-  const main = fmtDay(dayFromIndex(y, index));
-  return mirror === null ? `${main} (solstice: path turns here)` : `${main} · same path ${fmtDay(dayFromIndex(y, mirror))}`;
 }
 
 function updateMeasureUi(): void {
   const a = Number(ui.sliderA.value);
   const b = Number(ui.sliderB.value);
   ui.sliderB.disabled = !ui.useB.checked;
-  ui.labelA.textContent = sliderLabel(a);
-  ui.labelB.textContent = ui.useB.checked ? sliderLabel(b) : '';
+  ui.labelA.textContent = sliderDates(a);
+  ui.labelB.textContent = ui.useB.checked ? sliderDates(b) : '';
   if (ui.useB.checked) {
     const y = measureYear();
-    const lo = Math.min(a, b);
-    const hi = Math.max(a, b);
-    ui.window.textContent = `Window: ${fmtDay(dayFromIndex(y, lo))} – ${fmtDay(dayFromIndex(y, hi))} (${hi - lo + 1} days)`;
+    const da = sliderDec(a);
+    const db = sliderDec(b);
+    const table = ensureDeclTable();
+    const runs = daysWithin(table, Math.min(da, db), Math.max(da, db));
+    const n = daysInYear(y);
+    // Snap run ends to the same rounded crossing dates the A and B readouts show.
+    const xs = [...declinationCrossings(table, da), ...declinationCrossings(table, db)];
+    const snap = (i: number) => {
+      const x = xs.find((v) => Math.abs(v - i) <= 1);
+      return x === undefined ? i : Math.round(x);
+    };
+    const parts = runs.map(([r0, r1]) => {
+      const s0 = snap(r0);
+      const s1 = snap(r1);
+      const len = s1 >= s0 ? s1 - s0 + 1 : n - s0 + s1 + 1;
+      return `${fmtDay(dayFromIndex(y, s0))} – ${fmtDay(dayFromIndex(y, s1))} (${len} days)`;
+    });
+    ui.window.textContent = parts.length ? `Between A and B: ${parts.join(' and ')}` : '';
   } else {
     ui.window.textContent = '';
   }
@@ -538,19 +596,18 @@ function frameLoop(): void {
     }
   }
   if (measuring) {
-    const y = measureYear();
-    const ia = Number(ui.sliderA.value);
-    const a = measurePath('A', ia);
+    const va = Number(ui.sliderA.value);
+    const a = measurePath(va);
     if (a) {
       drawPath(ctx, view, a, { color: COLORS.a, width: 2.5, hours: true, hourPriority: 40 }, labels);
-      legend.push({ color: COLORS.a, text: `A · ${fmtDay(dayFromIndex(y, ia))}` });
+      legend.push({ color: COLORS.a, text: `A · ${sliderDates(va)}` });
     }
     if (ui.useB.checked) {
-      const ib = Number(ui.sliderB.value);
-      const b = measurePath('B', ib);
+      const vb = Number(ui.sliderB.value);
+      const b = measurePath(vb);
       if (b) {
         drawPath(ctx, view, b, { color: COLORS.b, width: 2.5, hours: true, hourPriority: 40 }, labels);
-        legend.push({ color: COLORS.b, text: `B · ${fmtDay(dayFromIndex(y, ib))}` });
+        legend.push({ color: COLORS.b, text: `B · ${sliderDates(vb)}` });
       }
     }
   }

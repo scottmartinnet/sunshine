@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { declinationTable, mirrorDay, solstices, sunPath, sunPosition, indexOfDay } from '../src/astro';
+import { declinationTable, declinationCrossings, daysWithin, solstices, sunPath, sunPosition, indexOfDay } from '../src/astro';
 import { correctedQ, project, unproject, viewDir } from '../src/camera-model';
 import { DEG, Quat, axisAngle, azAltFromDir, dirFromAzAlt, fromDeviceEuler, mul } from '../src/quat';
 import { SunLock, detectSun } from '../src/sunlock';
@@ -44,14 +44,21 @@ describe('astro', () => {
     }
   });
 
-  it('pairs mirror days across the solstice', () => {
+  it('finds the two dates for a declination', () => {
     const table = declinationTable(2025);
-    const may1 = indexOfDay({ y: 2025, m: 4, d: 1 });
-    const m = mirrorDay(table, may1)!;
-    // May 1 ↔ about Aug 12
-    const aug12 = indexOfDay({ y: 2025, m: 7, d: 12 });
-    expect(Math.abs(m - aug12)).toBeLessThanOrEqual(2);
-    expect(mirrorDay(table, indexOfDay({ y: 2025, m: 5, d: 21 }))).toBeNull();
+    const [a, b] = declinationCrossings(table, 15); // about May 1 and Aug 12
+    expect(Math.abs(a - indexOfDay({ y: 2025, m: 4, d: 1 }))).toBeLessThan(2);
+    expect(Math.abs(b - indexOfDay({ y: 2025, m: 7, d: 12 }))).toBeLessThan(2);
+    expect(declinationCrossings(table, Math.max(...table)).length).toBe(1);
+  });
+
+  it('finds date windows between two declinations', () => {
+    const table = declinationTable(2025);
+    const runs = daysWithin(table, -5, 10);
+    expect(runs.length).toBe(2); // spring and autumn
+    const winter = daysWithin(table, Math.min(...table), -20);
+    expect(winter.length).toBe(1); // one run, across New Year
+    expect(winter[0][0]).toBeGreaterThan(winter[0][1]);
   });
 });
 
