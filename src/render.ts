@@ -1,4 +1,4 @@
-import { Quat, Vec3, dirFromAzAlt, rotate, conj } from './quat';
+import { DEG, Quat, Vec3, dirFromAzAlt, rotate, conj } from './quat';
 import { Cover, Frame, focalPx } from './camera-model';
 import type { PathPoint } from './astro';
 
@@ -12,6 +12,7 @@ export interface View {
 }
 
 const NEAR = 0.02;
+const SUN_RADIUS = 0.2666; // degrees, mean apparent radius of the sun
 const HALO = 'rgba(0,0,0,0.55)';
 const FONT = 'system-ui, -apple-system, sans-serif';
 
@@ -322,6 +323,15 @@ export function drawSun(ctx: CanvasRenderingContext2D, v: View, az: number, alt:
       ctx.lineTo(p[0] + Math.cos(a) * 25, p[1] + Math.sin(a) * 25);
     }
     haloStroke(ctx, color, 2.5);
+    // The sun at its true size (about half a degree across), so its real scale shows.
+    const r = Math.max(1.5, focalPx(v.frame, v.fov) * v.cover.scale * Math.tan(SUN_RADIUS * DEG));
+    ctx.beginPath();
+    ctx.arc(p[0], p[1], r, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = HALO;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fill();
     labels.reserve({ x0: p[0] - 27, y0: p[1] - 27, x1: p[0] + 27, y1: p[1] + 27 });
   } else {
     // Direction toward the sun in screen space.
@@ -354,20 +364,3 @@ export function drawSun(ctx: CanvasRenderingContext2D, v: View, az: number, alt:
   ctx.restore();
 }
 
-/**
- * Where the camera sees the sun: a circle at the detected bright blob, sized to it
- * (`radius` is its angular radius, radians). Drawn in white so it reads apart from the
- * predicted sun marker; when locked the two should sit on top of each other.
- */
-export function drawDetectedSun(ctx: CanvasRenderingContext2D, v: View, dir: Vec3, radius: number): void {
-  const p = displayPoint(v, dir);
-  if (!p) return;
-  const f = focalPx(v.frame, v.fov) * v.cover.scale;
-  // At least just outside the marker's rays (25 px), so when aligned it rings the marker.
-  const r = Math.max(29, f * Math.tan(radius));
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(p[0], p[1], r, 0, Math.PI * 2);
-  haloStroke(ctx, '#ffffff', 2);
-  ctx.restore();
-}

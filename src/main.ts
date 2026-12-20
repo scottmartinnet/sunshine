@@ -16,9 +16,9 @@ import {
   sunPosition,
 } from './astro';
 import { Camera } from './camera';
-import { Cover, Frame, correctedQ, coverFit, focalPx, project, unproject } from './camera-model';
-import { DEG, Quat, Vec3, azAltFromDir, dirFromAzAlt, rotate } from './quat';
-import { Labels, View, displayPoint, drawCompass, drawDetectedSun, drawPath, drawSun } from './render';
+import { Cover, Frame, correctedQ, coverFit, project, unproject } from './camera-model';
+import { DEG, Quat, azAltFromDir, dirFromAzAlt } from './quat';
+import { Labels, View, displayPoint, drawCompass, drawPath, drawSun } from './render';
 import { Fix, Orientation, savePlace, savedPlace, watchLocation } from './sensors';
 import { SunLock, detectSun, luminance } from './sunlock';
 import { FovFromMotion, toGray } from './fovmotion';
@@ -555,17 +555,8 @@ function detectTick(): void {
   if (!blob) return;
 
   lock.add(screenQ, sunDir, [blob.x / k, blob.y / k], frame);
-  // Remember where the blob was, as a camera ray tied to that moment's raw orientation,
-  // so it can be redrawn each frame under the current correction.
-  const fv = focalPx(frame, lock.fov);
-  const bx = blob.x / k - frame.w / 2;
-  const by = blob.y / k - frame.h / 2;
-  const n = Math.hypot(bx / fv, by / fv, 1);
-  seenSun = { t: performance.now(), screenQ, ray: [bx / fv / n, -by / fv / n, -1 / n], radius: Math.atan(blob.radius / k / fv) };
 }
 setInterval(detectTick, 100);
-
-let seenSun: { t: number; screenQ: Quat; ray: Vec3; radius: number } | null = null;
 
 // ---------- Field of view from motion ----------
 
@@ -896,9 +887,6 @@ function frameLoop(): void {
   }
   renderLegend(legend);
   drawSun(ctx, view, ...sunAzAlt(place, selected), labels);
-  if (seenSun && !frozen && performance.now() - seenSun.t < 500) {
-    drawDetectedSun(ctx, view, rotate(correctedQ(seenSun.screenQ, lock.correction), seenSun.ray), seenSun.radius);
-  }
   labels.draw(ctx, view);
 }
 
