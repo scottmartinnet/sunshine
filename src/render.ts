@@ -247,10 +247,17 @@ export function drawPath(ctx: CanvasRenderingContext2D, v: View, pts: PathPoint[
         weight: 700,
         color: s.color,
         pill: true,
-        priority: (s.hourPriority ?? 50) + 5,
+        // Above every hour number (they can be read off the line), below the sun's own label.
+        priority: 80 + (s.hourPriority ?? 50) / 10,
         at: [
           [q[0], q[1] + 20],
           [q[0], q[1] - 20],
+          [q[0] + 44, q[1] + 18],
+          [q[0] - 44, q[1] + 18],
+          [q[0], q[1] + 38],
+          [q[0] + 44, q[1] - 18],
+          [q[0] - 44, q[1] - 18],
+          [q[0], q[1] - 38],
         ],
       });
     }
