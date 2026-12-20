@@ -27,6 +27,7 @@ const canvas = $<HTMLCanvasElement>('overlay');
 const ctx = canvas.getContext('2d')!;
 const ui = {
   heading: $('heading'),
+  legend: $('legend'),
   lock: $('lock'),
   date: $<HTMLInputElement>('date'),
   time: $<HTMLInputElement>('time'),
@@ -520,31 +521,80 @@ function frameLoop(): void {
   drawCompass(ctx, view, labels);
   const mainDay = dayOf(selected);
   const today = sameDay(mainDay, dayOf(new Date()));
-  let mainLabel = today ? 'Today' : fmtDay(mainDay);
+  let mainName = today ? 'Today' : fmtDay(mainDay);
+  const legend: LegendItem[] = [];
   if (paths) {
-    // Within a few days of a solstice the paths coincide: draw one line with a combined label.
+    // Within a few days of a solstice the paths coincide: draw one line and say so in the legend.
     const near = (d: Day) => Math.abs(new Date(d.y, d.m, d.d).getTime() - new Date(mainDay.y, mainDay.m, mainDay.d).getTime()) <= 3 * 86400000;
-    const solstice = { color: '', width: 1.5, dash: [7, 6], labelAt: 0.25, priority: 70 };
-    if (near(paths.juneDay)) mainLabel += ` ≈ Jun ${paths.juneDay.d}`;
-    else drawPath(ctx, view, paths.june, { ...solstice, color: '#ff9d5c', label: `Jun ${paths.juneDay.d}` }, labels);
-    if (near(paths.decDay)) mainLabel += ` ≈ Dec ${paths.decDay.d}`;
-    else drawPath(ctx, view, paths.december, { ...solstice, color: '#8fd0ff', label: `Dec ${paths.decDay.d}` }, labels);
+    const solstice = { width: 1.5, dash: [7, 6] };
+    if (near(paths.juneDay)) mainName += ` ≈ Jun ${paths.juneDay.d} solstice`;
+    else {
+      drawPath(ctx, view, paths.june, { ...solstice, color: COLORS.june }, labels);
+      legend.push({ color: COLORS.june, dashed: true, text: `Jun ${paths.juneDay.d} (longest day)` });
+    }
+    if (near(paths.decDay)) mainName += ` ≈ Dec ${paths.decDay.d} solstice`;
+    else {
+      drawPath(ctx, view, paths.december, { ...solstice, color: COLORS.december }, labels);
+      legend.push({ color: COLORS.december, dashed: true, text: `Dec ${paths.decDay.d} (shortest day)` });
+    }
   }
   if (measuring) {
     const y = measureYear();
     const ia = Number(ui.sliderA.value);
     const a = measurePath('A', ia);
-    if (a) drawPath(ctx, view, a, { color: '#ff6ad5', width: 2.5, label: `A · ${fmtDay(dayFromIndex(y, ia))}`, labelAt: 0.2, priority: 90 }, labels);
+    if (a) {
+      drawPath(ctx, view, a, { color: COLORS.a, width: 2.5 }, labels);
+      legend.push({ color: COLORS.a, text: `A · ${fmtDay(dayFromIndex(y, ia))}` });
+    }
     if (ui.useB.checked) {
       const ib = Number(ui.sliderB.value);
       const b = measurePath('B', ib);
-      if (b) drawPath(ctx, view, b, { color: '#5fffe0', width: 2.5, label: `B · ${fmtDay(dayFromIndex(y, ib))}`, labelAt: 0.8, priority: 90 }, labels);
+      if (b) {
+        drawPath(ctx, view, b, { color: COLORS.b, width: 2.5 }, labels);
+        legend.push({ color: COLORS.b, text: `B · ${fmtDay(dayFromIndex(y, ib))}` });
+      }
     }
   }
-  if (paths) drawPath(ctx, view, paths.main, { color: '#ffd23f', width: 3, hours: true, label: mainLabel, priority: 100 }, labels);
-  const sun = sunAt(place, selected);
-  if (sun.alt > -0.8) drawSun(ctx, view, sun.az, sun.alt, state === 'locked', labels);
+  if (paths) {
+    drawPath(ctx, view, paths.main, { color: COLORS.main, width: 3, hours: true }, labels);
+    legend.unshift({ color: COLORS.main, text: mainName });
+  }
+  renderLegend(legend);
+  drawSun(ctx, view, ...sunAzAlt(place, selected), state === 'locked', labels);
   labels.draw(ctx, view);
+}
+
+function sunAzAlt(p: Fix, t: Date): [number, number] {
+  const s = sunAt(p, t);
+  return [s.az, s.alt];
+}
+
+// ---------- Legend ----------
+
+const COLORS = { main: '#ffd23f', june: '#ff9d5c', december: '#8fd0ff', a: '#ff6ad5', b: '#5fffe0' };
+
+interface LegendItem {
+  color: string;
+  text: string;
+  dashed?: boolean;
+}
+
+let legendKey = '';
+function renderLegend(items: LegendItem[]): void {
+  const key = JSON.stringify(items);
+  if (key === legendKey) return;
+  legendKey = key;
+  ui.legend.replaceChildren(
+    ...items.map((it) => {
+      const row = document.createElement('span');
+      row.className = 'item';
+      const sw = document.createElement('i');
+      sw.className = it.dashed ? 'swatch dashed' : 'swatch';
+      sw.style.color = it.color;
+      row.append(sw, document.createTextNode(it.text));
+      return row;
+    }),
+  );
 }
 
 // ---------- Init ----------

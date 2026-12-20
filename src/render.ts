@@ -89,6 +89,7 @@ interface LabelReq {
   size: number;
   weight: number;
   color: string;
+  alpha?: number;
   pill: boolean;
   priority: number;
   /** Candidate centre positions, best first. */
@@ -139,6 +140,7 @@ export class Labels {
       if (!spot && r.priority >= 90) spot = r.at.map(boxAt).find(onScreen) ?? null;
       if (!spot) continue;
       placed.push(spot);
+      ctx.globalAlpha = r.alpha ?? 1;
       const cx = (spot.x0 + spot.x1) / 2;
       const cy = (spot.y0 + spot.y1) / 2;
       if (r.pill) {
@@ -183,118 +185,92 @@ export interface PathStyle {
   width: number;
   dash?: number[];
   hours?: boolean;
-  label?: string;
-  /** Where along the visible part of the path to prefer the label, 0–1 (default: the highest point). */
-  labelAt?: number;
-  priority: number;
 }
 
-const hour12 = (() => {
-  try {
-    const hc = new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hourCycle;
-    return hc === 'h11' || hc === 'h12';
-  } catch {
-    return false;
-  }
-})();
+/** Opacity of the part of a path below the horizon (night). */
+const NIGHT = 0.4;
 
-function hourText(h: number): string {
-  return hour12 ? String(h % 12 || 12) : String(h);
-}
-
-/** A sun path: the part above the horizon, with optional hour dots; labels go to `labels`. */
+/**
+ * A sun path over the full 24 hours: solid above the horizon, faded below it, with
+ * optional dots and 24-hour labels on each whole hour.
+ */
 export function drawPath(ctx: CanvasRenderingContext2D, v: View, pts: PathPoint[], s: PathStyle, labels: Labels): void {
   ctx.save();
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
   ctx.setLineDash(s.dash ?? []);
 
-  // Split into runs above the horizon.
+  // Split into day and night runs, each ending exactly on the horizon.
+  const day: Vec3[][] = [];
+  const night: Vec3[][] = [];
   let run: Vec3[] = [];
-  const runs: Vec3[][] = [];
   for (let i = 0; i < pts.length; i++) {
     const p = pts[i];
-    if (p.alt >= -0.8) {
-      if (!run.length && i > 0) run.push(horizonCross(pts[i - 1], p));
-      run.push(dirFromAzAlt(p.az, p.alt));
-    } else if (run.length) {
-      run.push(horizonCross(pts[i - 1], p));
-      runs.push(run);
-      run = [];
+    if (i > 0 && pts[i - 1].alt >= H !== p.alt >= H) {
+      const x = horizonCross(pts[i - 1], p);
+      run.push(x);
+      (pts[i - 1].alt >= H ? day : night).push(run);
+      run = [x];
     }
+    run.push(dirFromAzAlt(p.az, p.alt));
   }
-  if (run.length) runs.push(run);
+  if (run.length > 1) (pts[pts.length - 1].alt >= H ? day : night).push(run);
+
+  ctx.globalAlpha = NIGHT;
   ctx.beginPath();
-  for (const r of runs) polyline(ctx, v, r);
+  for (const r of night) polyline(ctx, v, r);
+  haloStroke(ctx, s.color, s.width);
+  ctx.globalAlpha = 1;
+  ctx.beginPath();
+  for (const r of day) polyline(ctx, v, r);
   haloStroke(ctx, s.color, s.width);
   ctx.setLineDash([]);
 
   if (s.hours) {
-    ctx.beginPath();
     const r = s.width + 1.5;
-    for (const p of pts) {
-      if (p.hour === null || p.alt < 0) continue;
-      const q = displayPoint(v, dirFromAzAlt(p.az, p.alt));
-      if (!q || q[0] < -20 || q[0] > v.dw + 20 || q[1] < -20 || q[1] > v.dh + 20) continue;
-      ctx.moveTo(q[0] + r, q[1]);
-      ctx.arc(q[0], q[1], r, 0, Math.PI * 2);
-      labels.add({
-        text: hourText(p.hour),
-        size: 12,
-        weight: 600,
-        color: s.color,
-        pill: false,
-        priority: 50,
-        at: [
-          [q[0], q[1] - 13],
-          [q[0], q[1] + 14],
-        ],
-      });
-      labels.reserve({ x0: q[0] - r - 1, y0: q[1] - r - 1, x1: q[0] + r + 1, y1: q[1] + r + 1 });
+    for (const up of [false, true]) {
+      ctx.beginPath();
+      for (const p of pts) {
+        if (p.hour === null || (p.alt >= H) !== up) continue;
+        if (p.t.getHours() === 0 && p.t.getDate() !== pts[0].t.getDate()) continue; // the closing midnight
+        const q = displayPoint(v, dirFromAzAlt(p.az, p.alt));
+        if (!q || q[0] < -20 || q[0] > v.dw + 20 || q[1] < -20 || q[1] > v.dh + 20) continue;
+        ctx.moveTo(q[0] + r, q[1]);
+        ctx.arc(q[0], q[1], r, 0, Math.PI * 2);
+        labels.add({
+          text: String(p.hour),
+          size: 12,
+          weight: 600,
+          color: s.color,
+          alpha: up ? 1 : 0.7,
+          pill: false,
+          priority: up ? 50 : 45,
+          at: [
+            [q[0], q[1] - 13],
+            [q[0], q[1] + 14],
+          ],
+        });
+        labels.reserve({ x0: q[0] - r - 1, y0: q[1] - r - 1, x1: q[0] + r + 1, y1: q[1] + r + 1 });
+      }
+      ctx.globalAlpha = up ? 1 : NIGHT + 0.15;
+      ctx.strokeStyle = HALO;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = s.color;
+      ctx.fill();
     }
-    ctx.strokeStyle = HALO;
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.fillStyle = s.color;
-    ctx.fill();
   }
   ctx.restore();
-
-  if (s.label) {
-    const visible: { q: [number, number]; alt: number }[] = [];
-    for (const p of pts) {
-      if (p.alt < 0) continue;
-      const q = displayPoint(v, dirFromAzAlt(p.az, p.alt));
-      if (q && q[0] > 0 && q[0] < v.dw && q[1] > 0 && q[1] < v.dh) visible.push({ q, alt: p.alt });
-    }
-    if (visible.length) {
-      let start = 0;
-      if (s.labelAt === undefined) {
-        for (let i = 1; i < visible.length; i++) if (visible[i].alt > visible[start].alt) start = i;
-      } else {
-        start = Math.min(visible.length - 1, Math.floor(s.labelAt * visible.length));
-      }
-      // Candidates: the preferred point, then stepping outward along the path; above, then below.
-      const at: [number, number][] = [];
-      const step = Math.max(1, Math.round(visible.length / 14));
-      for (let k = 0; k < visible.length; k += step) {
-        for (const i of k ? [start + k, start - k] : [start]) {
-          if (i < 0 || i >= visible.length) continue;
-          const [x, y] = visible[i].q;
-          at.push([x, y - 16], [x, y + 17]);
-        }
-      }
-      labels.add({ text: s.label, size: 12, weight: 700, color: s.color, pill: true, priority: s.priority, at });
-    }
-  }
 }
 
+const H = -0.8; // apparent horizon for the sun's centre (refraction + radius), degrees
+
 function horizonCross(a: PathPoint, b: PathPoint): Vec3 {
-  const t = (-0.8 - a.alt) / (b.alt - a.alt);
+  const t = (H - a.alt) / (b.alt - a.alt);
   let daz = b.az - a.az;
   if (daz > 180) daz -= 360;
   if (daz < -180) daz += 360;
-  return dirFromAzAlt(a.az + daz * t, -0.8);
+  return dirFromAzAlt(a.az + daz * t, H);
 }
 
 /** Horizon line with compass ticks and labels (true north). */
@@ -330,7 +306,9 @@ export function drawSun(ctx: CanvasRenderingContext2D, v: View, az: number, alt:
   const d = dirFromAzAlt(az, alt);
   const p = displayPoint(v, d);
   const color = locked ? '#6dff8a' : '#ffd23f';
+  const up = alt >= H;
   ctx.save();
+  ctx.globalAlpha = up ? 1 : 0.6;
   ctx.lineCap = 'round';
   const inside = p && p[0] >= 0 && p[0] <= v.dw && p[1] >= 0 && p[1] <= v.dh;
   if (p && inside) {
@@ -369,7 +347,7 @@ export function drawSun(ctx: CanvasRenderingContext2D, v: View, az: number, alt:
     ctx.stroke();
     ctx.fillStyle = color;
     ctx.fill();
-    labels.add({ text: 'sun', size: 11, weight: 700, color, pill: false, priority: 95, at: [[x - Math.cos(ang) * 22, y - Math.sin(ang) * 22]] });
+    labels.add({ text: up ? 'sun' : 'sun (below horizon)', size: 11, weight: 700, color, alpha: up ? 1 : 0.8, pill: false, priority: 95, at: [[x - Math.cos(ang) * 22, y - Math.sin(ang) * 22]] });
   }
   ctx.restore();
 }

@@ -8,9 +8,10 @@ Sunshine Compass (Dr. Ludger Bischofs), rebuilt as a mobile web page.
    (NOAA / NREL SPA formulas, or SunCalc).
 3. **True-north compass** — device heading corrected by magnetic declination (WMM).
 4. **AR camera view** — live rear camera (`getUserMedia`) with the sun path drawn over it:
-   - today's path, with hour marks
-   - the current sun position
+   - today's path over the full 24 hours (faded below the horizon), with 24-hour marks
+   - the current sun position, including at night below the horizon
    - the solstice paths (shortest and longest day)
+   - a coloured legend naming each path (no labels on the lines)
 5. **Any date** — pick a date (and time) instead of today.
 6. **Permissions flow** — one tap that asks for camera, motion/orientation (iOS
    `DeviceOrientationEvent.requestPermission()`), and location; clear fallback if one is denied.

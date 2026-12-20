@@ -217,3 +217,27 @@ small {
 #toast[hidden] {
   display: none;
 }
+#legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 4px;
+  font-size: 12px;
+}
+#legend:empty {
+  display: none;
+}
+#legend .item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+#legend .swatch {
+  width: 18px;
+  border-top: 3px solid currentColor;
+}
+#legend .swatch.dashed {
+  border-top-style: dashed;
+  border-top-width: 2px;
+}
