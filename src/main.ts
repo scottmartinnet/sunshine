@@ -111,6 +111,13 @@ let declTable: { year: number; table: number[] } | null = null;
 // ---------- Helpers ----------
 
 const fmtDay = (d: Day) => new Date(d.y, d.m, d.d).toLocaleDateString([], { month: 'short', day: 'numeric' });
+const dayFmt = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric' });
+/** "Feb 3 – 25", "Jan 30 – Feb 2"; a range over New Year keeps its order. */
+const fmtRange = (a: Day, b: Day) => {
+  const da = new Date(a.y, a.m, a.d);
+  const db = new Date(b.y, b.m, b.d);
+  return db >= da ? dayFmt.formatRange(da, db) : `${fmtDay(a)} – ${fmtDay(b)}`;
+};
 const pad = (n: number) => String(n).padStart(2, '0');
 
 function toast(msg: string, ms = 4000): void {
@@ -246,9 +253,9 @@ function updateMeasureUi(): void {
       const s0 = snap(r0);
       const s1 = snap(r1);
       const len = s1 >= s0 ? s1 - s0 + 1 : n - s0 + s1 + 1;
-      return `${fmtDay(dayFromIndex(y, s0))} – ${fmtDay(dayFromIndex(y, s1))} (${len} days)`;
+      return `${fmtRange(dayFromIndex(y, s0), dayFromIndex(y, s1))} (${len}d)`;
     });
-    ui.window.textContent = parts.length ? `Between A and B: ${parts.join(' and ')}` : '';
+    ui.window.textContent = parts.length ? `A–B: ${parts.join(', ')}` : '';
   } else {
     ui.window.textContent = '';
   }

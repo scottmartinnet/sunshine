@@ -158,6 +158,9 @@ button.on {
 .window {
   margin-top: 6px;
   font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .window:empty {
   display: none;
