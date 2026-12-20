@@ -442,12 +442,21 @@ setInterval(() => {
 
 // ---------- Render loop ----------
 
+// The sun moves 1/240° per second: computing it once a second is plenty for drawing.
+let sunCache: { key: string; pos: { az: number; alt: number } } | null = null;
+function sunAt(p: Fix, t: Date): { az: number; alt: number } {
+  const key = `${placeKey()}|${Math.floor(t.getTime() / 1000)}`;
+  if (sunCache?.key !== key) sunCache = { key, pos: sunPosition(p, t) };
+  return sunCache.pos;
+}
+
 function virtualFrame(): Frame {
   return { w: window.innerWidth, h: window.innerHeight };
 }
 
 function resize(): void {
-  const dpr = window.devicePixelRatio || 1;
+  // 2× is as sharp as the eye needs for thin lines; 3× screens would draw 2.25× the pixels.
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
   canvas.width = Math.round(window.innerWidth * dpr);
   canvas.height = Math.round(window.innerHeight * dpr);
 }
@@ -519,7 +528,7 @@ function frameLoop(): void {
     const today = sameDay(dayOf(selected), dayOf(new Date()));
     drawPath(ctx, view, paths.main, { color: '#ffd23f', width: 3, hours: true, label: today ? 'Today' : fmtDay(dayOf(selected)) });
   }
-  const sun = sunPosition(place, selected);
+  const sun = sunAt(place, selected);
   if (sun.alt > -0.8) drawSun(ctx, view, sun.az, sun.alt, state === 'locked');
 }
 

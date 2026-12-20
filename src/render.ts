@@ -12,6 +12,28 @@ export interface View {
 }
 
 const NEAR = 0.02;
+const HALO = 'rgba(0,0,0,0.55)';
+
+// Dark outlines instead of shadowBlur: blurred shadows on a full-screen canvas, every frame,
+// cost far more than drawing each line twice.
+
+/** Stroke the current path with a dark outline under it. */
+function haloStroke(ctx: CanvasRenderingContext2D, color: string, width: number): void {
+  ctx.strokeStyle = HALO;
+  ctx.lineWidth = width + 2.5;
+  ctx.stroke();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.stroke();
+}
+
+function haloText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number): void {
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = HALO;
+  ctx.lineWidth = 3;
+  ctx.strokeText(text, x, y);
+  ctx.fillText(text, x, y);
+}
 
 /** World direction → camera coordinates. */
 function cam(v: View, d: Vec3): Vec3 {
@@ -31,9 +53,8 @@ export function displayPoint(v: View, d: Vec3): [number, number] | null {
   return toDisplay(v, c);
 }
 
-/** Draw a polyline of world directions, clipped at the camera's near plane. */
+/** Add a polyline of world directions to the current path, clipped at the camera's near plane. */
 function polyline(ctx: CanvasRenderingContext2D, v: View, dirs: Vec3[]): void {
-  ctx.beginPath();
   let prev: Vec3 | null = null;
   let pen = false;
   for (const d of dirs) {
@@ -57,7 +78,6 @@ function polyline(ctx: CanvasRenderingContext2D, v: View, dirs: Vec3[]): void {
     }
     prev = c;
   }
-  ctx.stroke();
 }
 
 function clip(a: Vec3, b: Vec3): Vec3 {
@@ -78,13 +98,9 @@ export interface PathStyle {
 /** A sun path: the part above the horizon, with optional hour ticks and a label. */
 export function drawPath(ctx: CanvasRenderingContext2D, v: View, pts: PathPoint[], s: PathStyle): void {
   ctx.save();
-  ctx.strokeStyle = s.color;
   ctx.fillStyle = s.color;
-  ctx.lineWidth = s.width;
   ctx.lineJoin = 'round';
   ctx.setLineDash(s.dash ?? []);
-  ctx.shadowColor = 'rgba(0,0,0,0.6)';
-  ctx.shadowBlur = 3;
 
   // Split into runs above the horizon.
   let run: Vec3[] = [];
@@ -101,7 +117,9 @@ export function drawPath(ctx: CanvasRenderingContext2D, v: View, pts: PathPoint[
     }
   }
   if (run.length) runs.push(run);
+  ctx.beginPath();
   for (const r of runs) polyline(ctx, v, r);
+  haloStroke(ctx, s.color, s.width);
 
   ctx.setLineDash([]);
   if (s.hours) {
@@ -113,8 +131,11 @@ export function drawPath(ctx: CanvasRenderingContext2D, v: View, pts: PathPoint[
       if (!q) continue;
       ctx.beginPath();
       ctx.arc(q[0], q[1], s.width + 1.5, 0, Math.PI * 2);
+      ctx.strokeStyle = HALO;
+      ctx.lineWidth = 2;
+      ctx.stroke();
       ctx.fill();
-      ctx.fillText(String(p.hour), q[0], q[1] - 9);
+      haloText(ctx, String(p.hour), q[0], q[1] - 9);
     }
   }
   if (s.label) {
@@ -133,7 +154,7 @@ export function drawPath(ctx: CanvasRenderingContext2D, v: View, pts: PathPoint[
       }
       ctx.font = '700 13px system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(s.label, best.q[0], best.q[1] - 12);
+      haloText(ctx, s.label, best.q[0], best.q[1] - 12);
     }
   }
   ctx.restore();
@@ -150,14 +171,14 @@ function horizonCross(a: PathPoint, b: PathPoint): Vec3 {
 /** Horizon line with compass ticks and labels (true north). */
 export function drawCompass(ctx: CanvasRenderingContext2D, v: View): void {
   ctx.save();
-  ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+  const line = 'rgba(255,255,255,0.6)';
   ctx.fillStyle = 'rgba(255,255,255,0.9)';
-  ctx.lineWidth = 1.5;
-  ctx.shadowColor = 'rgba(0,0,0,0.7)';
-  ctx.shadowBlur = 3;
   const ring: Vec3[] = [];
   for (let az = 0; az <= 360; az += 2) ring.push(dirFromAzAlt(az, 0));
+  ctx.beginPath();
   polyline(ctx, v, ring);
+  // Ticks go into the same path, so the whole compass is two strokes.
+  const labels: { text: string; x: number; y: number; name: boolean }[] = [];
 
   const names: Record<number, string> = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' };
   ctx.textAlign = 'center';
@@ -165,15 +186,15 @@ export function drawCompass(ctx: CanvasRenderingContext2D, v: View): void {
     const a = displayPoint(v, dirFromAzAlt(az, 0));
     const b = displayPoint(v, dirFromAzAlt(az, az % 30 === 0 ? 2 : 1));
     if (!a || !b) continue;
-    ctx.beginPath();
     ctx.moveTo(a[0], a[1]);
     ctx.lineTo(b[0], b[1]);
-    ctx.stroke();
     const name = names[az];
-    if (name || az % 30 === 0) {
-      ctx.font = name ? '700 15px system-ui, sans-serif' : '11px system-ui, sans-serif';
-      ctx.fillText(name ?? String(az), a[0], a[1] + (name ? 20 : 16));
-    }
+    if (name || az % 30 === 0) labels.push({ text: name ?? String(az), x: a[0], y: a[1] + (name ? 20 : 16), name: !!name });
+  }
+  haloStroke(ctx, line, 1.5);
+  for (const l of labels) {
+    ctx.font = l.name ? '700 15px system-ui, sans-serif' : '11px system-ui, sans-serif';
+    haloText(ctx, l.text, l.x, l.y);
   }
   ctx.restore();
 }
@@ -183,22 +204,17 @@ export function drawSun(ctx: CanvasRenderingContext2D, v: View, az: number, alt:
   const d = dirFromAzAlt(az, alt);
   const p = displayPoint(v, d);
   ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,0.6)';
-  ctx.shadowBlur = 4;
   const inside = p && p[0] >= 0 && p[0] <= v.dw && p[1] >= 0 && p[1] <= v.dh;
   if (p && inside) {
-    ctx.strokeStyle = locked ? '#6dff8a' : '#ffd23f';
-    ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.arc(p[0], p[1], 16, 0, Math.PI * 2);
-    ctx.stroke();
     for (let i = 0; i < 8; i++) {
       const a = (i * Math.PI) / 4;
-      ctx.beginPath();
       ctx.moveTo(p[0] + Math.cos(a) * 21, p[1] + Math.sin(a) * 21);
       ctx.lineTo(p[0] + Math.cos(a) * 28, p[1] + Math.sin(a) * 28);
-      ctx.stroke();
     }
+    ctx.lineCap = 'round';
+    haloStroke(ctx, locked ? '#6dff8a' : '#ffd23f', 3);
   } else {
     // Direction toward the sun in screen space.
     const c = cam(v, d);
@@ -220,10 +236,13 @@ export function drawSun(ctx: CanvasRenderingContext2D, v: View, az: number, alt:
     ctx.lineTo(x + Math.cos(ang + 2.5) * 12, y + Math.sin(ang + 2.5) * 12);
     ctx.lineTo(x + Math.cos(ang - 2.5) * 12, y + Math.sin(ang - 2.5) * 12);
     ctx.closePath();
+    ctx.strokeStyle = HALO;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
     ctx.fill();
     ctx.font = '600 11px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('sun', x - Math.cos(ang) * 14, y - Math.sin(ang) * 14 + 4);
+    haloText(ctx, 'sun', x - Math.cos(ang) * 14, y - Math.sin(ang) * 14 + 4);
   }
   ctx.restore();
 }
