@@ -119,6 +119,18 @@ button.on {
 .inforow #legend {
   margin-top: 0;
 }
+.offset {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+}
+.offset:empty {
+  display: none;
+}
+.offset-reset {
+  flex: 0 0 auto;
+  margin: -8px -8px -8px -10px;
+  --md-icon-button-icon-size: 18px;
+}
 .lock {
   flex: 0 0 auto;
   margin: -8px -8px -8px auto;
@@ -129,7 +141,7 @@ button.on {
   stroke-width: 2;
   stroke-linecap: round;
 }
-/* Not locked: hollow grey sun. Locked: filled sun-yellow sun. */
+/* Sun lock off: hollow grey sun. On: filled sun-yellow sun. */
 .lock {
   color: #9aa3ad;
   --md-icon-button-icon-color: #9aa3ad;
@@ -137,14 +149,14 @@ button.on {
   --md-icon-button-focus-icon-color: #9aa3ad;
   --md-icon-button-pressed-icon-color: #9aa3ad;
 }
-.lock.is-locked {
+.lock.is-on {
   color: #ffd23f;
   --md-icon-button-icon-color: #ffd23f;
   --md-icon-button-hover-icon-color: #ffd23f;
   --md-icon-button-focus-icon-color: #ffd23f;
   --md-icon-button-pressed-icon-color: #ffd23f;
 }
-.lock.is-locked .disc {
+.lock.is-on .disc {
   fill: currentColor;
 }
 .mrow {

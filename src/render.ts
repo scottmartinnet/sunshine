@@ -1,4 +1,4 @@
-import { DEG, Quat, Vec3, dirFromAzAlt, rotate, conj } from './quat';
+import { Quat, Vec3, dirFromAzAlt, rotate, conj } from './quat';
 import { Cover, Frame, focalPx } from './camera-model';
 import type { PathPoint } from './astro';
 
@@ -12,7 +12,6 @@ export interface View {
 }
 
 const NEAR = 0.02;
-const SUN_RADIUS = 0.2666; // degrees, mean apparent radius of the sun
 const HALO = 'rgba(0,0,0,0.55)';
 const FONT = 'system-ui, -apple-system, sans-serif';
 
@@ -417,21 +416,19 @@ export function drawSun(ctx: CanvasRenderingContext2D, v: View, az: number, alt:
   ctx.restore();
 }
 
-/** Where the camera sees the sun, drawn at the sun's true size (about half a degree across). */
+/** Where the camera sees the sun: a ring that fits around the sun marker. */
 export function drawSeenSun(ctx: CanvasRenderingContext2D, v: View, dir: Vec3): void {
   const p = displayPoint(v, dir);
   if (!p) return;
-  const r = Math.max(1.5, focalPx(v.frame, v.fov) * v.cover.scale * Math.tan(SUN_RADIUS * DEG));
   ctx.save();
-  // A dark ring just outside the disc, so it shows against the bright sun and sky.
   ctx.beginPath();
-  ctx.arc(p[0], p[1], r + 1.5, 0, Math.PI * 2);
+  ctx.arc(p[0], p[1], 36, 0, Math.PI * 2);
+  // Dark edges, so the white ring shows against the bright sun and sky.
   ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+  ctx.lineWidth = 6;
+  ctx.stroke();
+  ctx.strokeStyle = '#ffffff';
   ctx.lineWidth = 3;
   ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(p[0], p[1], r, 0, Math.PI * 2);
-  ctx.fillStyle = '#ffffff';
-  ctx.fill();
   ctx.restore();
 }

@@ -19,15 +19,13 @@ print(f"\n{d['version']} · {d['time']} · {d['userAgent']}")
 print(f"sun az {d['sun']['az']:.2f} alt {d['sun']['alt']:.2f} · predicted px {d['sunPredictedPx']}")
 print(f"frame {d['frame']} · display {d['display']} · zoom {d['zoom']}")
 print(f"orientation {o['kind']} · screenAngle {o['screenAngle']} · declination {o['declination']:.2f} · iOS offset {o['iosOffsetDeg']}")
-print(f"lock {lock['state']} · yaw {lock['yawDeg']:.2f}° pitch {lock['pitchDeg']:.2f}° · fov {lock['fov']:.2f} (sd {lock['fovSd']}) prior {lock['priorFov']:.2f}±{lock['priorFovSd']}")
-L = max(d['frame']['w'], d['frame']['h'])
-res = [s['residual'] for s in lock['samples'] if s['residual']]
+print(f"lock {'on' if lock['on'] else 'off'} · tracking {lock['tracking']} · offset {lock['offsetDeg']:.2f}° pitch {lock['pitchDeg']:.2f}° · fov {d['fov']['value']:.2f}")
+res = sorted(s['residualDeg'] for s in lock['samples'])
 if res:
-    px = [((x * x + y * y) ** 0.5) * L for x, y in res]
-    print(f"{len(res)} lock samples · residual px median {sorted(px)[len(px) // 2]:.1f} max {max(px):.1f}")
+    print(f"{len(res)} lock samples · residual median {res[len(res) // 2]:.2f}° max {res[-1]:.2f}°")
 print(f"fov source {d['fov']['source']} · motion estimates {d['fov']['motion']['estimates']}")
 print('\nrecent detections (newest last):')
 for det in d['detections'][-12:]:
     b = det.get('blob')
-    print(f"  -{det['ageMs'] / 1000:5.1f}s  state {det.get('state', '-'):9} predicted {det.get('predicted')}  "
+    print(f"  -{det['ageMs'] / 1000:5.1f}s  tracking {det['tracking']!s:5} predicted {det.get('predicted')}  "
           + (f"blob ({b['x']:.0f},{b['y']:.0f}) r {b['radius']:.0f}" if b else 'no blob'))

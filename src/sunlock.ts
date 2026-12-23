@@ -1,5 +1,5 @@
-import { DEG, Quat, Vec3 } from './quat';
-import { correctedQ, toCamera, Correction } from './camera-model';
+import { DEG, Quat, Vec3, azAltFromDir, rotate } from './quat';
+import { correctedQ, Correction } from './camera-model';
 
 // ---------- Detection ----------
 
@@ -11,75 +11,80 @@ export interface Blob {
 }
 
 /**
- * Finds the sun in a luminance image: the brightest saturated, compact blob within
- * `searchRadius` pixels of the predicted position. Returns null if there is none, or if
- * the bright region is too large to be the sun (sky or a white wall).
+ * Finds the brightest point in a luminance image: a saturated, compact blob no bigger than
+ * `maxRadius`. Skies and clouds can saturate too, so the roundest blob of a fair size
+ * (`fullRadius` and up; smaller ones are likelier glints) wins. When the sky around the sun
+ * is nearly as bright as the sun, stricter thresholds separate the two. `accept` can turn a
+ * position down.
  */
-export function detectSun(
+export function findBrightest(
   lum: Uint8Array,
   w: number,
   h: number,
-  predicted: [number, number],
-  searchRadius: number,
-  maxBlobRadius: number,
+  maxRadius: number,
+  fullRadius: number,
+  accept: (x: number, y: number) => boolean = () => true,
 ): Blob | null {
-  const [px, py] = predicted;
-  const x0 = Math.max(0, Math.floor(px - searchRadius));
-  const x1 = Math.min(w - 1, Math.ceil(px + searchRadius));
-  const y0 = Math.max(0, Math.floor(py - searchRadius));
-  const y1 = Math.min(h - 1, Math.ceil(py + searchRadius));
-  if (x0 > x1 || y0 > y1) return null;
-  const r2 = searchRadius * searchRadius;
-
-  let peak = -1;
-  let pi = -1;
-  for (let y = y0; y <= y1; y++) {
-    const dy = y - py;
-    for (let x = x0; x <= x1; x++) {
-      const dx = x - px;
-      if (dx * dx + dy * dy > r2) continue;
-      const v = lum[y * w + x];
-      if (v > peak) {
-        peak = v;
-        pi = y * w + x;
-      }
-    }
-  }
+  let peak = 0;
+  for (const v of lum) if (v > peak) peak = v;
   if (peak < 248) return null;
-
-  const th = Math.max(235, peak - 10);
-  const maxArea = Math.PI * maxBlobRadius * maxBlobRadius;
-  const seen = new Uint8Array(w * h);
-  const stack = [pi];
-  seen[pi] = 1;
-  let n = 0;
-  let sx = 0;
-  let sy = 0;
-  let bx0 = w, bx1 = 0, by0 = h, by1 = 0;
-  while (stack.length) {
-    const i = stack.pop()!;
-    const x = i % w;
-    const y = (i - x) / w;
-    n++;
-    if (n > maxArea) return null;
-    sx += x;
-    sy += y;
-    if (x < bx0) bx0 = x;
-    if (x > bx1) bx1 = x;
-    if (y < by0) by0 = y;
-    if (y > by1) by1 = y;
-    const nb = [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1];
-    for (const j of nb) {
-      if (j >= 0 && !seen[j] && lum[j] >= th) {
-        seen[j] = 1;
-        stack.push(j);
+  for (const th of [Math.max(235, peak - 10), peak - 4, peak]) {
+    let best: Blob | null = null;
+    let bestScore = 0;
+    for (const b of blobs(lum, w, h, th, peak)) {
+      if (b.radius > maxRadius || b.fill < 0.45) continue;
+      const score = b.fill * Math.min(1, b.radius / fullRadius);
+      if (score > bestScore && accept(b.x, b.y)) {
+        best = { x: b.x, y: b.y, radius: b.radius, peak };
+        bestScore = score;
       }
     }
+    if (best) return best;
   }
-  // Compactness: a round blob fills about π/4 of its bounding box; reject streaks.
-  const boxArea = (bx1 - bx0 + 1) * (by1 - by0 + 1);
-  if (n >= 9 && n / boxArea < 0.45) return null;
-  return { x: sx / n + 0.5, y: sy / n + 0.5, radius: Math.sqrt(n / Math.PI), peak };
+  return null;
+}
+
+/** Connected regions at or above `th`, leaving out those cut off by the image edge (their centre is unknown). */
+function blobs(lum: Uint8Array, w: number, h: number, th: number, peak: number): (Blob & { fill: number })[] {
+  const out: (Blob & { fill: number })[] = [];
+  const seen = new Uint8Array(w * h);
+  const stack: number[] = [];
+  const visit = (j: number) => {
+    if (!seen[j] && lum[j] >= th) {
+      seen[j] = 1;
+      stack.push(j);
+    }
+  };
+  for (let start = 0; start < w * h; start++) {
+    visit(start);
+    if (!stack.length) continue;
+    let n = 0;
+    let sx = 0;
+    let sy = 0;
+    let bx0 = w, bx1 = 0, by0 = h, by1 = 0;
+    while (stack.length) {
+      const i = stack.pop()!;
+      const x = i % w;
+      const y = (i - x) / w;
+      n++;
+      sx += x;
+      sy += y;
+      if (x < bx0) bx0 = x;
+      if (x > bx1) bx1 = x;
+      if (y < by0) by0 = y;
+      if (y > by1) by1 = y;
+      if (x > 0) visit(i - 1);
+      if (x < w - 1) visit(i + 1);
+      if (y > 0) visit(i - w);
+      if (y < h - 1) visit(i + w);
+    }
+    if (bx0 === 0 || by0 === 0 || bx1 === w - 1 || by1 === h - 1) continue;
+    // Share of the circle around the blob that it fills: 1 for a disc, low for streaks and ragged shapes.
+    const side = Math.max(bx1 - bx0 + 1, by1 - by0 + 1);
+    const fill = Math.min(1, n / ((Math.PI / 4) * side * side));
+    out.push({ x: sx / n + 0.5, y: sy / n + 0.5, radius: Math.sqrt(n / Math.PI), peak, fill });
+  }
+  return out;
 }
 
 /** RGBA → luminance (Rec. 601). */
@@ -92,206 +97,151 @@ export function luminance(rgba: Uint8ClampedArray, out?: Uint8Array): Uint8Array
   return lum;
 }
 
-// ---------- Estimation ----------
+// ---------- Alignment ----------
 
 interface Sample {
   t: number;
   screenQ: Quat;
   sun: Vec3; // true sun direction, ENU
-  u: number; // detected position, in units of the frame's long side
-  v: number;
-  aw: number; // frame width / long side
-  ah: number; // frame height / long side
+  ray: Vec3; // where the camera saw it, unit vector in camera coordinates
 }
 
-export type LockState = 'locked' | 'corrected' | 'compass';
-
-const SIGMA_PX = 0.004; // detection noise, long-side units (~0.25°)
-const PRIOR_YAW = 45 * DEG;
+const SIGMA = 0.25 * DEG; // detection noise
 const PRIOR_PITCH = 3 * DEG;
-const WINDOW_MS = 30000;
-const MAX_SAMPLES = 120;
+const WINDOW_MS = 2000; // short, so the lock follows changes in the compass error
+const TRACKING_MS = 1000;
+const MAX_ALT_ERROR = 10; // degrees
 
 /**
- * Estimates the heading and tilt corrections, and the field of view, from sun detections.
- * Each sample pairs where the sun was seen in the frame with where the sensors say the
- * camera pointed; a small least-squares fit finds the corrections that make them agree.
- * The field of view is pinned by its prior until the sun has been seen at different
- * distances from the frame centre.
+ * While on, keeps the compass aligned to the sun: each sighting pairs where the camera saw
+ * the sun with where the sensors say the camera pointed, and a small least-squares fit over
+ * the last moments finds the heading and tilt corrections that make them agree. Turned off,
+ * it keeps the last corrections.
  */
 export class SunLock {
+  on = false;
   yaw = 0;
   pitch = 0;
-  fov: number; // degrees, current estimate
-  fovSd = Infinity; // degrees, uncertainty of the fitted FOV
-  private priorFov: number;
-  private priorFovSd = 6 * DEG;
   private samples: Sample[] = [];
   private lastSeen = -Infinity;
-  private everSeen = false;
-
-  constructor(fov: number) {
-    this.fov = fov;
-    this.priorFov = fov;
-  }
 
   get correction(): Correction {
     return { yaw: this.yaw, pitch: this.pitch };
   }
 
-  /** Set the FOV prior; `sdDeg` is how sure we are (small once measured from motion). */
-  setFovPrior(fov: number, sdDeg: number): void {
-    this.priorFovSd = sdDeg * DEG;
-    this.setManualFov(fov);
+  /** Degrees added to the compass heading (clockwise positive). */
+  get offsetDeg(): number {
+    return this.yaw === 0 ? 0 : -this.yaw / DEG;
   }
 
-  setManualFov(fov: number): void {
-    this.priorFov = fov;
-    this.fov = fov;
-    this.fovSd = Infinity;
-    if (this.samples.length) this.solve();
+  get corrected(): boolean {
+    return this.yaw !== 0 || this.pitch !== 0;
   }
 
+  setOn(on: boolean): void {
+    this.on = on;
+    this.samples = [];
+    this.lastSeen = -Infinity;
+  }
+
+  /** Back to the plain compass. */
   reset(): void {
     this.samples = [];
     this.yaw = 0;
     this.pitch = 0;
-    this.fov = this.priorFov;
-    this.fovSd = Infinity;
-    this.everSeen = false;
-    this.lastSeen = -Infinity;
   }
 
-  state(now = performance.now()): LockState {
-    if (now - this.lastSeen < 1500) return 'locked';
-    return this.everSeen ? 'corrected' : 'compass';
+  /** The sun was seen within the last second. */
+  tracking(now = performance.now()): boolean {
+    return this.on && now - this.lastSeen < TRACKING_MS;
   }
 
-  add(screenQ: Quat, sun: Vec3, px: [number, number], frame: { w: number; h: number }, now = performance.now()): void {
-    const L = Math.max(frame.w, frame.h);
-    this.samples.push({ t: now, screenQ, sun, u: px[0] / L, v: px[1] / L, aw: frame.w / L, ah: frame.h / L });
-    while (this.samples.length > MAX_SAMPLES || (this.samples.length && now - this.samples[0].t > WINDOW_MS)) this.samples.shift();
+  /**
+   * Whether a bright spot can be the sun. Tilt comes from gravity and is reliable, so its
+   * height must be about right; while tracking it must also be near where the sun just was.
+   */
+  plausible(screenQ: Quat, ray: Vec3, sun: Vec3, now = performance.now()): boolean {
+    const altError = azAltFromDir(rotate(screenQ, ray)).alt - azAltFromDir(sun).alt;
+    if (Math.abs(altError) > MAX_ALT_ERROR) return false;
+    if (!this.tracking(now)) return true;
+    const d = rotate(correctedQ(screenQ, this.correction), ray);
+    return d[0] * sun[0] + d[1] * sun[1] + d[2] * sun[2] > Math.cos(6 * DEG);
+  }
+
+  add(screenQ: Quat, sun: Vec3, ray: Vec3, now = performance.now()): void {
+    if (!this.on) return;
+    if (!this.tracking(now)) this.samples = [];
+    this.samples.push({ t: now, screenQ, sun, ray });
+    while (now - this.samples[0].t > WINDOW_MS) this.samples.shift();
     this.lastSeen = now;
-    this.everSeen = true;
     this.solve();
   }
 
-  /** Internals for a diagnostics file: the fit, its priors, and each sample with its leftover error. */
+  /** Internals for a diagnostics file: the corrections, and each sample with its leftover error. */
   snapshot(now = performance.now()): object {
-    const p = [this.yaw, this.pitch, this.fov * DEG];
     return {
-      state: this.state(now),
-      yawDeg: this.yaw / DEG,
+      on: this.on,
+      tracking: this.tracking(now),
+      offsetDeg: this.offsetDeg,
       pitchDeg: this.pitch / DEG,
-      fov: this.fov,
-      fovSd: this.fovSd,
-      priorFov: this.priorFov,
-      priorFovSd: this.priorFovSd / DEG,
       msSinceSeen: this.lastSeen === -Infinity ? null : now - this.lastSeen,
-      samples: this.samples.map((s) => {
-        const pr = this.predict(s, p);
-        return {
-          ageMs: now - s.t,
-          screenQ: s.screenQ,
-          sun: s.sun,
-          u: s.u,
-          v: s.v,
-          aw: s.aw,
-          ah: s.ah,
-          // Fitted minus seen, in long-side units (multiply by the long side for pixels).
-          residual: pr ? [pr[0] - s.u, pr[1] - s.v] : null,
-        };
-      }),
+      samples: this.samples.map((s) => ({
+        ageMs: now - s.t,
+        screenQ: s.screenQ,
+        sun: s.sun,
+        ray: s.ray,
+        residualDeg: Math.hypot(...this.error(s, this.yaw, this.pitch)) / DEG,
+      })),
     };
   }
 
-  private predict(s: Sample, p: number[]): [number, number] | null {
-    const c = toCamera(correctedQ(s.screenQ, { yaw: p[0], pitch: p[1] }), s.sun);
-    if (c[2] >= -1e-6) return null;
-    const f = 0.5 / Math.tan(p[2] / 2);
-    return [s.aw / 2 + (f * c[0]) / -c[2], s.ah / 2 - (f * c[1]) / -c[2]];
+  /** Corrected direction of the sighting minus the true sun direction. */
+  private error(s: Sample, yaw: number, pitch: number): Vec3 {
+    const d = rotate(correctedQ(s.screenQ, { yaw, pitch }), s.ray);
+    return [d[0] - s.sun[0], d[1] - s.sun[1], d[2] - s.sun[2]];
   }
 
-  private residuals(p: number[], weights?: number[]): number[] {
-    const r: number[] = [];
-    this.samples.forEach((s, i) => {
-      const pr = this.predict(s, p);
-      const w = weights ? weights[i] : 1;
-      if (!pr) {
-        r.push(0, 0);
-        return;
+  private solve(): void {
+    // Start from the newest sighting's heading, however far off the compass is.
+    const last = this.samples[this.samples.length - 1];
+    const seen = azAltFromDir(rotate(correctedQ(last.screenQ, { yaw: 0, pitch: this.pitch }), last.ray));
+    let yaw = (seen.az - azAltFromDir(last.sun).az) * DEG;
+    let pitch = this.pitch;
+    const h = 1e-5;
+    for (let iter = 0; iter < 10; iter++) {
+      // Normal equations for (yaw, pitch), with the pitch prior; the tiny yaw term only
+      // keeps them solvable when the sun is overhead.
+      let a = 1e-6;
+      let b = 0;
+      let c = 1 / PRIOR_PITCH ** 2;
+      let gy = 0;
+      let gp = -pitch / PRIOR_PITCH ** 2;
+      for (const s of this.samples) {
+        const e = this.error(s, yaw, pitch);
+        const ey = this.error(s, yaw + h, pitch);
+        const ep = this.error(s, yaw, pitch + h);
+        // Huber weights: down-weight sightings far from the current fit (reflections, flare).
+        const size = Math.hypot(...e) / SIGMA;
+        const w = (size <= 3 ? 1 : 3 / size) / SIGMA ** 2;
+        for (let k = 0; k < 3; k++) {
+          const jy = (ey[k] - e[k]) / h;
+          const jp = (ep[k] - e[k]) / h;
+          a += w * jy * jy;
+          b += w * jy * jp;
+          c += w * jp * jp;
+          gy -= w * jy * e[k];
+          gp -= w * jp * e[k];
+        }
       }
-      r.push(((pr[0] - s.u) / SIGMA_PX) * w, ((pr[1] - s.v) / SIGMA_PX) * w);
-    });
-    r.push(p[0] / PRIOR_YAW, p[1] / PRIOR_PITCH, (p[2] - this.priorFov * DEG) / this.priorFovSd);
-    return r;
-  }
-
-  solve(): void {
-    if (!this.samples.length) return;
-    let p = [this.yaw, this.pitch, this.fov * DEG];
-    let cov: number[][] | null = null;
-    for (let iter = 0; iter < 8; iter++) {
-      // Huber weights: down-weight detections far from the current fit (reflections, flare).
-      const r0 = this.residuals(p);
-      const weights = this.samples.map((_, i) => {
-        const e = Math.hypot(r0[2 * i], r0[2 * i + 1]);
-        return e <= 3 ? 1 : Math.sqrt(3 / e);
-      });
-      const r = this.residuals(p, weights);
-      const J: number[][] = [];
-      const h = [1e-5, 1e-5, 1e-5];
-      for (let k = 0; k < 3; k++) {
-        const pk = p.slice();
-        pk[k] += h[k];
-        const rk = this.residuals(pk, weights);
-        J.push(rk.map((v, i) => (v - r[i]) / h[k]));
-      }
-      // Normal equations: (JᵀJ) dp = −Jᵀr
-      const A = [0, 1, 2].map((a) => [0, 1, 2].map((b) => dot(J[a], J[b])));
-      const g = [0, 1, 2].map((a) => -dot(J[a], r));
-      const dp = solve3(A, g);
-      if (!dp) break;
-      p = p.map((v, k) => v + dp[k]);
-      p[2] = Math.min(120 * DEG, Math.max(20 * DEG, p[2]));
-      cov = invert3(A);
-      if (Math.hypot(dp[0], dp[1], dp[2]) < 1e-7) break;
+      const det = a * c - b * b;
+      if (!(det > 0)) break;
+      const dy = (c * gy - b * gp) / det;
+      const dp = (a * gp - b * gy) / det;
+      yaw += dy;
+      pitch += dp;
+      if (Math.hypot(dy, dp) < 1e-7) break;
     }
-    this.yaw = p[0];
-    this.pitch = p[1];
-    this.fov = p[2] / DEG;
-    this.fovSd = cov ? Math.sqrt(Math.max(0, cov[2][2])) / DEG : Infinity;
+    this.yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
+    this.pitch = pitch;
   }
-}
-
-function dot(a: number[], b: number[]): number {
-  let s = 0;
-  for (let i = 0; i < a.length; i++) s += a[i] * b[i];
-  return s;
-}
-
-function det3(m: number[][]): number {
-  return (
-    m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) -
-    m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
-    m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
-  );
-}
-
-function invert3(m: number[][]): number[][] | null {
-  const d = det3(m);
-  if (!d) return null;
-  const c = (r: number, k: number) => {
-    const rows = [0, 1, 2].filter((i) => i !== r);
-    const cols = [0, 1, 2].filter((i) => i !== k);
-    const v = m[rows[0]][cols[0]] * m[rows[1]][cols[1]] - m[rows[0]][cols[1]] * m[rows[1]][cols[0]];
-    return ((r + k) % 2 ? -v : v) / d;
-  };
-  return [0, 1, 2].map((i) => [0, 1, 2].map((j) => c(j, i)));
-}
-
-function solve3(A: number[][], b: number[]): number[] | null {
-  const inv = invert3(A);
-  if (!inv) return null;
-  return inv.map((row) => dot(row, b));
 }

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { declinationAt, declinationTable, declinationCrossings, daysWithin, solstices, sunPath, sunPosition, indexOfDay } from '../src/astro';
 import { correctedQ, project, unproject, viewDir } from '../src/camera-model';
-import { DEG, Quat, axisAngle, azAltFromDir, dirFromAzAlt, fromDeviceEuler, mul } from '../src/quat';
-import { SunLock, detectSun } from '../src/sunlock';
+import { DEG, Quat, Vec3, axisAngle, azAltFromDir, conj, dirFromAzAlt, fromDeviceEuler, mul, rotate } from '../src/quat';
+import { SunLock, findBrightest } from '../src/sunlock';
 import { horizonCrossings } from '../src/render';
 import * as Astro from 'astronomy-engine';
 
@@ -121,56 +121,91 @@ describe('sun lock', () => {
     return lum;
   }
 
-  it('finds a bright disc near the prediction', () => {
-    const lum = disc(135, 240, 60, 100, 4);
-    const b = detectSun(lum, 135, 240, [70, 110], 40, 20)!;
-    expect(b.x).toBeCloseTo(60.5, 0);
-    expect(b.y).toBeCloseTo(100.5, 0);
-  });
+  const W = 135;
+  const H = 240;
+  function paint(lum: Uint8Array, cx: number, cy: number, rx: number, ry = rx, v = 255): Uint8Array {
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1) lum[y * W + x] = v;
+    return lum;
+  }
 
-  it('rejects a large saturated region', () => {
-    const lum = disc(135, 240, 60, 100, 40);
-    expect(detectSun(lum, 135, 240, [60, 100], 40, 10)).toBeNull();
-  });
-
-  it('rejects a frame with nothing saturated', () => {
-    expect(detectSun(new Uint8Array(135 * 240).fill(200), 135, 240, [60, 100], 40, 10)).toBeNull();
-  });
-
-  it('recovers a compass error and the field of view from sightings', () => {
-    const trueYaw = 12 * DEG;
-    const truePitch = 1 * DEG;
-    const trueFov = 70;
-    const frame = { w: 1080, h: 1920 };
-    const sun = dirFromAzAlt(200, 30);
-    const lock = new SunLock(60);
-    // Raw sensor orientations: the camera pointed near the sun at various offsets.
-    let t = 0;
-    for (let i = 0; i < 40; i++) {
-      const az = 200 - 12 + (i % 8 - 4) * 4;
-      const el = 30 + (Math.floor(i / 8) - 2) * 5;
-      const raw: Quat = mul(axisAngle([0, 0, 1], -az * DEG), axisAngle([1, 0, 0], (90 + el) * DEG));
-      const truth = correctedQ(raw, { yaw: trueYaw, pitch: truePitch });
-      const px = project(truth, sun, frame, trueFov);
-      if (!px) continue;
-      lock.add(raw, sun, px, frame, (t += 100));
+  it('finds a bright disc anywhere in the image', () => {
+    for (const [x, y] of [[20, 15], [60, 100], [115, 220]]) {
+      const b = findBrightest(disc(W, H, x, y, 4), W, H, 20, 3)!;
+      expect(b.x).toBeCloseTo(x + 0.5, 0);
+      expect(b.y).toBeCloseTo(y + 0.5, 0);
     }
-    expect(lock.yaw / DEG).toBeCloseTo(12, 1);
-    expect(lock.pitch / DEG).toBeCloseTo(1, 1);
-    expect(lock.fov).toBeCloseTo(70, 0);
-    expect(lock.fovSd).toBeLessThan(1.5);
   });
 
-  it('keeps the field of view at its prior when the sun is only seen at the centre', () => {
-    const frame = { w: 1080, h: 1920 };
-    const sun = dirFromAzAlt(200, 30);
-    const lock = new SunLock(65);
-    const raw: Quat = mul(axisAngle([0, 0, 1], -190 * DEG), axisAngle([1, 0, 0], 120 * DEG));
-    const truth = correctedQ(raw, { yaw: -10 * DEG, pitch: 0 });
-    // Aim so the sun lands at the centre in the true orientation.
-    const px = project(truth, sun, frame, 65)!;
-    for (let i = 0; i < 10; i++) lock.add(raw, sun, px, frame, i * 100);
-    expect(lock.fov).toBeCloseTo(65, 0);
-    expect(lock.fovSd).toBeGreaterThan(3);
+  it('prefers the sun to a larger bright area, a streak and a glint', () => {
+    const lum = disc(W, H, 90, 150, 4);
+    paint(lum, 50, 40, 40, 25);
+    paint(lum, 60, 200, 30, 2);
+    paint(lum, 20, 120, 0.5);
+    const b = findBrightest(lum, W, H, 20, 3)!;
+    expect([b.x, b.y]).toEqual([90.5, 150.5]);
+  });
+
+  it('separates the sun from a sky nearly as bright', () => {
+    const b = findBrightest(disc(W, H, 60, 100, 4, 249), W, H, 20, 3)!;
+    expect([b.x, b.y]).toEqual([60.5, 100.5]);
+  });
+
+  it('finds nothing in a washed-out or dim image, or when the sun is cut off by the edge', () => {
+    expect(findBrightest(disc(W, H, 60, 100, 40), W, H, 10, 3)).toBeNull();
+    expect(findBrightest(new Uint8Array(W * H).fill(200), W, H, 10, 3)).toBeNull();
+    expect(findBrightest(disc(W, H, 0, 100, 4), W, H, 10, 3)).toBeNull();
+  });
+
+  const sun = dirFromAzAlt(200, 30);
+  /** Raw sensor orientation reading `az`, `el`, and the camera ray of the sun when the sensors need `c`. */
+  function sighting(az: number, el: number, c: { yaw: number; pitch: number }): [Quat, Vec3] {
+    const raw = mul(axisAngle([0, 0, 1], -az * DEG), axisAngle([1, 0, 0], (90 + el) * DEG));
+    return [raw, rotate(conj(correctedQ(raw, c)), sun)];
+  }
+
+  it('recovers the compass offset, even a very large one', () => {
+    for (const off of [-12, 90, 175]) {
+      const lock = new SunLock();
+      lock.setOn(true);
+      for (let i = 0; i < 20; i++) {
+        const [raw, ray] = sighting(200 - off + (i % 8) - 4, 28 + (i % 3), { yaw: -off * DEG, pitch: DEG });
+        lock.add(raw, sun, ray, i * 100);
+      }
+      expect(lock.offsetDeg).toBeCloseTo(off, 1);
+      expect(lock.pitch / DEG).toBeCloseTo(1, 1);
+    }
+  });
+
+  it('follows a changing compass error, then holds the offset when off, until reset', () => {
+    const lock = new SunLock();
+    const see = (off: number, t: number) => {
+      const [raw, ray] = sighting(200 - off, 30, { yaw: -off * DEG, pitch: 0 });
+      lock.add(raw, sun, ray, t);
+    };
+    see(10, 0);
+    expect(lock.corrected).toBe(false); // off: ignored
+    lock.setOn(true);
+    for (let t = 0; t < 3000; t += 100) see(10, t);
+    expect(lock.offsetDeg).toBeCloseTo(10, 1);
+    for (let t = 3000; t < 5500; t += 100) see(14, t);
+    expect(lock.offsetDeg).toBeCloseTo(14, 1);
+    lock.setOn(false);
+    see(30, 5600);
+    expect(lock.offsetDeg).toBeCloseTo(14, 1);
+    lock.reset();
+    expect(lock.offsetDeg).toBe(0);
+  });
+
+  it('ignores bright spots at the wrong height, and far from the sun while tracking', () => {
+    const lock = new SunLock();
+    lock.setOn(true);
+    const [raw, ray] = sighting(190, 30, { yaw: -10 * DEG, pitch: 0 });
+    const at = (az: number, alt: number) => rotate(conj(raw), dirFromAzAlt(az, alt));
+    expect(lock.plausible(raw, at(170, 45), sun, 0)).toBe(false);
+    expect(lock.plausible(raw, at(170, 33), sun, 0)).toBe(true);
+    lock.add(raw, sun, ray, 0);
+    expect(lock.plausible(raw, at(170, 33), sun, 100)).toBe(false);
+    expect(lock.plausible(raw, at(191, 30), sun, 100)).toBe(true);
+    expect(lock.plausible(raw, at(170, 33), sun, 2000)).toBe(true);
   });
 });

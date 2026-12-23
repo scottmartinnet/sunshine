@@ -44,13 +44,14 @@ my face through this window?"*
 ## Accuracy
 
 Phone compasses are often off by 10° or more, especially indoors near metal and wiring.
-sunshine corrects for this automatically:
+Two things keep the drawing lined up with what you see:
 
-- **Sun lock.** When the sun is in the camera view, image analysis finds it and aligns
-  the drawing to it. A white circle marks where the camera sees the sun; when everything
-  is right, it rings the drawn sun. The correction stays after the sun leaves the view.
-  The sun icon at the top shows the state — grey: compass only; yellow: locked. Tap it
-  for an explanation.
+- **Sun lock.** Point the camera at the sun and tap the sun icon at the top. While it is
+  on (yellow), image analysis finds the brightest point in view and keeps the compass
+  aligned to it; a white circle marks where the camera sees the sun. Tap again to turn it
+  off and keep the offset. The offset is shown in degrees next to the icon (+ is
+  clockwise); × sets it back to 0. A bright spot more than 10° above or below the sun's
+  true height is ignored.
 - **Camera field of view.** Browsers don't report how wide the camera sees, so sunshine
   measures it: whenever you pause, turn the phone a little (5–25°) and pause again, the
   two still frames are compared with the gyroscope's measured turn. After a few turns

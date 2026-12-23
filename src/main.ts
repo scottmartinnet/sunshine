@@ -21,7 +21,7 @@ import { Cover, Frame, correctedQ, coverFit, focalPx, project, unproject } from 
 import { DEG, Quat, Vec3, azAltFromDir, dirFromAzAlt, rotate } from './quat';
 import { Labels, View, displayPoint, drawCompass, drawPath, drawSeenSun, drawSun } from './render';
 import { Fix, Orientation, savePlace, savedPlace, watchLocation } from './sensors';
-import { SunLock, detectSun, luminance } from './sunlock';
+import { SunLock, findBrightest, luminance } from './sunlock';
 import { FovFromMotion, toGray } from './fovmotion';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -36,6 +36,8 @@ const ui = {
   heading: $('heading'),
   legend: $('legend'),
   lock: $<HTMLButtonElement>('lock'),
+  offset: $('offset'),
+  offsetReset: $<HTMLButtonElement>('offsetReset'),
   date: $<HTMLInputElement>('date'),
   time: $<HTMLInputElement>('time'),
   now: $<HTMLButtonElement>('now'),
@@ -89,9 +91,8 @@ function saveFov(fov: number, source: FovSource): void {
 const fovSetting = loadFov();
 const orientation = new Orientation();
 const camera = new Camera(video);
-const lock = new SunLock(fovSetting.fov);
-const MEASURED_FOV_SD = 1.5; // degrees: how much the sun lock trusts a motion-measured FOV
-if (fovSetting.source === 'motion') lock.setFovPrior(fovSetting.fov, MEASURED_FOV_SD);
+const lock = new SunLock();
+let cameraFov = fovSetting.fov; // degrees, across the video's long side
 const fovMotion = new FovFromMotion();
 
 let place: Fix | null = savedPlace();
@@ -322,8 +323,8 @@ function updateMeasureUi(): void {
 }
 
 function updateFovUi(): void {
-  ui.fov.value = Math.round(lock.fov * 2) / 2;
-  ui.fovVal.textContent = `${lock.fov.toFixed(1)}°`;
+  ui.fov.value = Math.round(cameraFov * 2) / 2;
+  ui.fovVal.textContent = `${cameraFov.toFixed(1)}°`;
   const n = fovMotion.estimates.length;
   ui.fovNote.textContent =
     fovSource === 'motion'
@@ -514,7 +515,7 @@ ui.freezeBtn.addEventListener('click', () => {
   }
   orientation.dragPaused = !!frozen;
   ui.freezeBtn.classList.toggle('on', !!frozen);
-  ui.freezeBtn.textContent = frozen ? 'Frozen' : 'Freeze';
+  ui.freezeBtn.lastChild!.textContent = frozen ? 'Frozen' : 'Freeze'; // the text after the icon
 });
 
 ui.settingsBtn.addEventListener('click', () => {
@@ -541,7 +542,7 @@ document.getElementById('aboutBtn')!.addEventListener('click', () => {
 document.getElementById('closeAbout')!.addEventListener('click', () => (about.hidden = true));
 ui.fov.addEventListener('input', () => {
   const v = Number(ui.fov.value);
-  lock.setManualFov(v);
+  cameraFov = v;
   fovSource = 'manual';
   saveFov(v, 'manual');
   updateFovUi();
@@ -550,55 +551,75 @@ ui.fovAuto.addEventListener('click', () => {
   // Back to automatic: default until turns agree; any turns already measured apply at once.
   localStorage.removeItem(FOV_KEY);
   fovSource = 'default';
-  lock.setFovPrior(DEFAULT_FOV, 6);
+  cameraFov = DEFAULT_FOV;
   fovMotion.onEstimate?.(0, fovMotion.estimates.length);
   updateFovUi();
 });
-// Any toast goes away when tapped; the sun lock help also toggles from its icon.
 ui.toast.addEventListener('click', () => (ui.toast.hidden = true));
-let lockHelp = '';
+
+// ---------- Sun lock: switch and offset ----------
+
 ui.lock.addEventListener('click', () => {
-  if (!ui.toast.hidden && ui.toast.textContent === lockHelp) {
-    ui.toast.hidden = true;
-    return;
-  }
-  const st = lock.state();
-  toast(
-    st === 'locked'
-      ? 'Sun lock: on. The camera sees the sun right now, and the paths are aligned to it.'
-      : st === 'corrected'
-        ? 'Sun lock: on. The camera saw the sun and the paths were aligned to it; that correction holds after the sun leaves the view.'
-        : "Sun lock: off. Paths are placed using the phone's compass, which can be off by 10° or more. Point the camera at the sun to lock them to it.",
-    7000,
-  );
-  lockHelp = ui.toast.textContent ?? '';
+  lock.setOn(!lock.on);
+  seenSun = null;
+  detectTick();
 });
+ui.offsetReset.addEventListener('click', () => lock.reset());
+
+/** Degrees the compass is turned by: "+12.4°" is clockwise. */
+function fmtOffset(deg: number): string {
+  const v = Math.abs(deg).toFixed(1);
+  return `${v === '0.0' ? '' : deg > 0 ? '+' : '−'}${v}°`;
+}
+
+let lockUiKey = '';
+function updateLockUi(): void {
+  const offset = lock.on || lock.corrected ? fmtOffset(lock.offsetDeg) : '';
+  const key = `${lock.on} ${lock.corrected} ${offset}`;
+  if (key === lockUiKey) return;
+  lockUiKey = key;
+  ui.lock.classList.toggle('is-on', lock.on);
+  const text = lock.on ? 'Sun lock is on: tap to turn off and keep the offset' : 'Sun lock is off: tap to align the compass to the sun';
+  ui.lock.setAttribute('aria-label', text);
+  ui.lock.title = text;
+  ui.offset.textContent = offset;
+  ui.offsetReset.hidden = lock.on || !lock.corrected;
+}
+
+/** Why the lock has nothing to follow, or '' while it is off or sees the sun. */
+function lockStatus(): string {
+  if (!lock.on) return '';
+  if (frozen) return 'Sun lock is paused while frozen';
+  if (!camera.active) return 'Camera is off';
+  if (lock.tracking()) return '';
+  return sunTooLow ? 'Sun is below the horizon' : 'Looking for the sun…';
+}
+
 // ---------- Sun lock: detection ----------
 
 const det = document.createElement('canvas');
 const detCtx = det.getContext('2d', { willReadFrequently: true })!;
 let lum: Uint8Array | undefined;
+let sunTooLow = false;
+
+/** Video pixel → unit vector in camera coordinates. */
+function cameraRay(x: number, y: number, frame: Frame): Vec3 {
+  return unproject([0, 0, 0, 1], [x, y], frame, cameraFov);
+}
 
 function detectTick(): void {
-  if (frozen || !place || !camera.active) return;
+  if (!lock.on || frozen || !place || !camera.active) return;
+  const now = new Date();
+  const sun = sunPosition(place, now);
+  sunTooLow = sun.alt < -0.5;
+  if (sunTooLow) return;
   const screenQ = orientation.screenQ();
   const frame = camera.frame();
   if (!screenQ || !frame) return;
   if (orientation.angularSpeed() > 25) return; // video and sensors drift apart while turning
-  const now = new Date();
-  const sun = sunPosition(place, now);
-  if (sun.alt < -0.5) return;
   const sunDir = dirFromAzAlt(sun.az, sun.alt);
 
-  const q = correctedQ(screenQ, lock.correction);
-  const predicted = project(q, sunDir, frame, lock.fov);
-  if (!predicted) {
-    logDetection({ sunAz: sun.az, sunAlt: sun.alt, predicted: null });
-    return;
-  }
-
-  const L = Math.max(frame.w, frame.h);
-  const k = 240 / L;
+  const k = 240 / Math.max(frame.w, frame.h);
   const w = Math.round(frame.w * k);
   const h = Math.round(frame.h * k);
   if (det.width !== w || det.height !== h) {
@@ -608,31 +629,26 @@ function detectTick(): void {
   detCtx.drawImage(video, 0, 0, w, h);
   lum = luminance(detCtx.getImageData(0, 0, w, h).data, lum);
 
-  const fSmall = (240 / 2) / Math.tan((lock.fov * DEG) / 2);
-  const searchDeg = lock.state() === 'compass' ? 35 : lock.state() === 'locked' ? 4 : 10;
-  const search = fSmall * Math.tan(Math.min(searchDeg, 60) * DEG);
-  const maxBlob = fSmall * Math.tan(6 * DEG);
-  const blob = detectSun(lum, w, h, [predicted[0] * k, predicted[1] * k], search, maxBlob);
+  const perDeg = focalPx({ w, h }, cameraFov) * DEG; // pixels per degree at the centre
+  const blob = findBrightest(lum, w, h, 6 * perDeg, perDeg, (x, y) =>
+    lock.plausible(screenQ, cameraRay(x / k, y / k, frame), sunDir),
+  );
   logDetection({
     sunAz: sun.az,
     sunAlt: sun.alt,
-    state: lock.state(),
+    tracking: lock.tracking(),
     speed: orientation.angularSpeed(),
     frame,
-    predicted,
-    searchPx: search / k,
+    predicted: project(correctedQ(screenQ, lock.correction), sunDir, frame, cameraFov),
     blob: blob && { ...blob, x: blob.x / k, y: blob.y / k, radius: blob.radius / k },
   });
   if (!blob) return;
 
-  lock.add(screenQ, sunDir, [blob.x / k, blob.y / k], frame);
-  // Remember where the sun was seen, as a camera ray tied to that moment's raw orientation,
-  // so it can be redrawn each frame under the current correction.
-  const fv = focalPx(frame, lock.fov);
-  const bx = blob.x / k - frame.w / 2;
-  const by = blob.y / k - frame.h / 2;
-  const n = Math.hypot(bx / fv, by / fv, 1);
-  seenSun = { t: performance.now(), screenQ, ray: [bx / fv / n, -by / fv / n, -1 / n] };
+  // The sighting is a camera ray tied to that moment's raw orientation, so it can be
+  // redrawn each frame under the current correction.
+  const ray = cameraRay(blob.x / k, blob.y / k, frame);
+  lock.add(screenQ, sunDir, ray);
+  seenSun = { t: performance.now(), screenQ, ray };
 }
 let seenSun: { t: number; screenQ: Quat; ray: Vec3 } | null = null;
 
@@ -669,7 +685,7 @@ fovMotion.onEstimate = () => {
   if (fov === null || fovMotion.spread > 2 || fovSource === 'manual') return;
   const first = fovSource !== 'motion';
   fovSource = 'motion';
-  lock.setFovPrior(fov, MEASURED_FOV_SD);
+  cameraFov = fov;
   saveFov(fov, 'motion');
   if (first) toast(`Camera field of view measured: ${fov.toFixed(1)}°`);
   if (!ui.settings.hidden) updateFovUi();
@@ -715,7 +731,7 @@ function collectDiag(screenQ: Quat, frame: Frame): object {
     selected: selected.toISOString(),
     live,
     sun,
-    sunPredictedPx: sun ? project(q, dirFromAzAlt(sun.az, sun.alt), frame, lock.fov) : null,
+    sunPredictedPx: sun ? project(q, dirFromAzAlt(sun.az, sun.alt), frame, cameraFov) : null,
     frame,
     display: { w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio },
     cover: coverFit(frame, window.innerWidth, window.innerHeight),
@@ -723,7 +739,7 @@ function collectDiag(screenQ: Quat, frame: Frame): object {
     correctedQ: q,
     lock: lock.snapshot(now),
     orientation: orientation.snapshot(),
-    fov: { value: lock.fov, source: fovSource, motion: { estimates: fovMotion.estimates, stats: fovMotion.stats } },
+    fov: { value: cameraFov, source: fovSource, motion: { estimates: fovMotion.estimates, stats: fovMotion.stats } },
     detections: detections.map((d) => ({ ...d, ageMs: now - (d as { t: number }).t })),
     camera: cameraInfo(),
   };
@@ -960,7 +976,6 @@ window.addEventListener('resize', resize);
 resize();
 
 let lastMinute = -1;
-let lockShown: boolean | null = null;
 function frameLoop(): void {
   requestAnimationFrame(frameLoop);
   const dw = window.innerWidth;
@@ -992,16 +1007,7 @@ function frameLoop(): void {
   }
 
   const screenQ = frozen?.screenQ ?? orientation.screenQ();
-  const state = lock.state();
-  // Locked once the sun has corrected the compass (and still holding that correction).
-  const on = state !== 'compass';
-  if (on !== lockShown) {
-    lockShown = on;
-    ui.lock.classList.toggle('is-locked', on);
-    const text = on ? 'Locked to the sun' : 'Not locked: point the camera at the sun';
-    ui.lock.setAttribute('aria-label', text);
-    ui.lock.title = text;
-  }
+  updateLockUi();
 
   if (!screenQ || !place) {
     ui.heading.textContent = !place ? 'Waiting for location…' : 'Waiting for orientation…';
@@ -1009,10 +1015,11 @@ function frameLoop(): void {
   }
   ensurePaths();
   const q = correctedQ(screenQ, lock.correction);
-  const view: View = { q, frame, fov: lock.fov, cover, dw, dh };
+  const view: View = { q, frame, fov: cameraFov, cover, dw, dh };
   lastView = view;
 
-  ui.heading.textContent = '';
+  const status = lockStatus();
+  if (ui.heading.textContent !== status) ui.heading.textContent = status;
 
   const labels = new Labels();
   for (const r of panelBoxes()) labels.reserve(r);
@@ -1059,8 +1066,8 @@ function frameLoop(): void {
   }
   renderLegend(legend);
   drawSun(ctx, view, ...sunAzAlt(place, selected), labels);
-  // While the camera sees the sun, a true-size disc marks where it is.
-  if (seenSun && !frozen && performance.now() - seenSun.t < 500) {
+  // While the lock is on and sees the sun, a ring marks where it is.
+  if (lock.on && seenSun && !frozen && performance.now() - seenSun.t < 500) {
     drawSeenSun(ctx, view, rotate(correctedQ(seenSun.screenQ, lock.correction), seenSun.ray));
   }
   labels.draw(ctx, view);
