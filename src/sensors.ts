@@ -19,7 +19,6 @@ export class Orientation {
   /** Device → arbitrary-yaw frame from the gyroscope alone (no compass), for measuring turns. */
   private relQ: Quat | null = null;
   private relHistory: { t: number; q: Quat }[] = [];
-  private listeners: (() => void)[] = [];
   /** The latest raw event of each kind, for diagnostics. */
   private lastEvents: Record<string, object> = {};
 
@@ -106,7 +105,6 @@ export class Orientation {
     window.addEventListener('deviceorientation', onRel);
   }
 
-  /** Fallback when there is no sensor: drag to look around. */
   /** Set while the view is frozen, so dragging zooms the picture instead of turning the view. */
   dragPaused = false;
 
@@ -114,9 +112,9 @@ export class Orientation {
   useDrag(): void {
     if (this.kind !== 'none') return;
     this.kind = 'drag';
-    this.emit();
   }
 
+  /** Fallback when there is no sensor: drag to look around. */
   enableDrag(el: HTMLElement): void {
     let last: { x: number; y: number } | null = null;
     el.addEventListener('pointerdown', (e) => {
@@ -131,7 +129,6 @@ export class Orientation {
       this.drag.az = (this.drag.az - (e.clientX - last.x) * k + 360) % 360;
       this.drag.el = Math.max(-80, Math.min(85, this.drag.el + (e.clientY - last.y) * k));
       last = { x: e.clientX, y: e.clientY };
-      this.emit();
     });
   }
 
@@ -145,10 +142,6 @@ export class Orientation {
 
   get declinationDeg(): number {
     return this.declination;
-  }
-
-  onChange(fn: () => void): void {
-    this.listeners.push(fn);
   }
 
   /** Screen → true-north world, or null if unknown. */
@@ -190,7 +183,6 @@ export class Orientation {
     const t = performance.now();
     this.history.push({ t, q: this.deviceQ });
     while (this.history.length > 2 && t - this.history[0].t > 500) this.history.shift();
-    this.emit();
   }
 
   private updateIosOffset(rel: Quat, heading: number): void {
@@ -204,10 +196,6 @@ export class Orientation {
     const prev = this.iosOffset ?? { s: 0, c: 0 };
     this.iosOffset = { s: prev.s + (Math.sin(theta) - prev.s) * k, c: prev.c + (Math.cos(theta) - prev.c) * k };
   }
-
-  private emit(): void {
-    for (const fn of this.listeners) fn();
-  }
 }
 
 function speedOf(h: { t: number; q: Quat }[]): number {
@@ -219,7 +207,7 @@ function speedOf(h: { t: number; q: Quat }[]): number {
   return dt > 0 ? angleBetween(old.q, now.q) / DEG / dt : 0;
 }
 
-export function screenAngle(): number {
+function screenAngle(): number {
   const so = screen.orientation;
   if (so && typeof so.angle === 'number') return so.angle;
   const wo = (window as unknown as { orientation?: number }).orientation;
@@ -228,7 +216,6 @@ export function screenAngle(): number {
 
 export interface Fix extends Place {
   accuracy: number | null;
-  altKnown: boolean;
   source: 'gps' | 'saved';
 }
 
@@ -239,7 +226,7 @@ export function savedPlace(): Fix | null {
     const p = JSON.parse(localStorage.getItem(PLACE_KEY) ?? 'null');
     // Only a last-known GPS fix (older versions could save a typed-in location: ignore those).
     if (p && typeof p.lat === 'number' && typeof p.lon === 'number' && p.source !== 'manual') {
-      return { lat: p.lat, lon: p.lon, alt: p.alt ?? 0, accuracy: null, altKnown: !!p.altKnown, source: 'saved' };
+      return { lat: p.lat, lon: p.lon, alt: p.alt ?? 0, accuracy: null, source: 'saved' };
     }
   } catch {
     /* ignore */
@@ -248,7 +235,7 @@ export function savedPlace(): Fix | null {
 }
 
 export function savePlace(f: Fix): void {
-  localStorage.setItem(PLACE_KEY, JSON.stringify({ lat: f.lat, lon: f.lon, alt: f.alt, altKnown: f.altKnown, source: f.source }));
+  localStorage.setItem(PLACE_KEY, JSON.stringify({ lat: f.lat, lon: f.lon, alt: f.alt, source: f.source }));
 }
 
 export function watchLocation(onFix: (f: Fix) => void, onError: (msg: string) => void): void {
@@ -263,7 +250,6 @@ export function watchLocation(onFix: (f: Fix) => void, onError: (msg: string) =>
         lat: c.latitude,
         lon: c.longitude,
         alt: c.altitude ?? 0,
-        altKnown: c.altitude != null,
         accuracy: c.accuracy,
         source: 'gps',
       });

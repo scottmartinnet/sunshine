@@ -70,7 +70,7 @@ function sample(img: Gray, x: number, y: number): number {
  * camera B coordinates) and frame B, for a given FOV across the long side. Returns the
  * correlation and the fraction of A that lands inside B.
  */
-export function alignment(a: Gray, b: Gray, m: Quat, fovDeg: number): { ncc: number; overlap: number } {
+function alignment(a: Gray, b: Gray, m: Quat, fovDeg: number): { ncc: number; overlap: number } {
   const L = Math.max(a.w, a.h);
   const f = L / 2 / Math.tan((fovDeg * DEG) / 2);
   const cx = a.w / 2;
@@ -188,7 +188,7 @@ export class FovFromMotion {
   private restSince = -1;
   private captured = false;
   estimates: number[] = [];
-  onEstimate: ((fov: number, count: number) => void) | null = null;
+  onEstimate: (() => void) | null = null;
 
   /** Median of recent estimates, or null with fewer than 3. */
   get fov(): number | null {
@@ -203,11 +203,6 @@ export class FovFromMotion {
     return median(this.estimates.map((e) => Math.abs(e - m)));
   }
 
-  /**
-   * @param q relative screen orientation (gyroscope only), or null
-   * @param speed rotation speed, degrees per second
-   * @param grab returns the current frame as grayscale
-   */
   /** Why pauses did or didn't produce an estimate, for the Settings diagnostics. */
   stats = {
     pauses: 0,
@@ -223,6 +218,11 @@ export class FovFromMotion {
   /** Latest rotation speed seen, degrees per second. */
   speed = 0;
 
+  /**
+   * @param q relative screen orientation (gyroscope only), or null
+   * @param speed rotation speed, degrees per second
+   * @param grab returns the current frame as grayscale
+   */
   tick(now: number, q: Quat | null, speed: number, grab: () => Gray | null): void {
     if (!q) return;
     this.speed = speed;
@@ -257,7 +257,7 @@ export class FovFromMotion {
           this.stats.accepted++;
           this.estimates.push(est.fov);
           if (this.estimates.length > KEEP) this.estimates.shift();
-          this.onEstimate?.(est.fov, this.estimates.length);
+          this.onEstimate?.();
         } else {
           this.stats.noMatch++;
         }

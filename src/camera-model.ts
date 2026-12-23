@@ -28,12 +28,12 @@ export function focalPx(frame: Frame, fovDeg: number): number {
 }
 
 /** World direction → camera coordinates (camera looks along −z). */
-export function toCamera(q: Quat, dir: Vec3): Vec3 {
+function toCamera(q: Quat, dir: Vec3): Vec3 {
   return rotate(conj(q), dir);
 }
 
 /** Camera coordinates → video pixel, or null if behind the camera. */
-export function cameraToPixel(c: Vec3, frame: Frame, f: number): [number, number] | null {
+function cameraToPixel(c: Vec3, frame: Frame, f: number): [number, number] | null {
   if (c[2] >= -1e-6) return null;
   return [frame.w / 2 + (f * c[0]) / -c[2], frame.h / 2 - (f * c[1]) / -c[2]];
 }

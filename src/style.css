@@ -85,10 +85,8 @@ body {
   flex: 1;
   min-width: 0;
 }
-button,
 input[type='date'],
-input[type='time'],
-input[type='number'] {
+input[type='time'] {
   font: inherit;
   color: #fff;
   background: rgba(255, 255, 255, 0.14);
@@ -97,15 +95,6 @@ input[type='number'] {
   padding: 9px 10px;
   -webkit-appearance: none;
   appearance: none;
-}
-button.small {
-  flex: 0 0 auto;
-  padding: 9px 12px;
-}
-button.on {
-  background: #ffd23f;
-  color: #000;
-  border-color: #ffd23f;
 }
 .inforow {
   display: flex;
@@ -252,9 +241,6 @@ md-filled-tonal-button.toggle.on {
   border-radius: 28px;
   padding: 20px;
 }
-.sheet[hidden] {
-  display: none;
-}
 .sheet h2 {
   margin: 0;
   font-size: 22px;
@@ -279,9 +265,6 @@ small {
   justify-content: center;
   background: linear-gradient(#0b2547, #e08a3c);
   padding: 24px;
-}
-#start[hidden] {
-  display: none;
 }
 #start .card {
   max-width: 360px;
@@ -313,9 +296,6 @@ small {
   max-width: 85%;
   text-align: center;
 }
-#toast[hidden] {
-  display: none;
-}
 #legend {
   display: flex;
   flex-wrap: wrap;
@@ -341,9 +321,6 @@ small {
   border-top-width: 2px;
 }
 #heading:empty {
-  display: none;
-}
-.mrow[hidden] {
   display: none;
 }
 .mrow #addB,

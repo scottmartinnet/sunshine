@@ -11,6 +11,17 @@ export interface SunPos {
   alt: number; // degrees above horizon, with refraction
 }
 
+/** Places within about 100 m share a key (and cached paths). */
+export function placeKey(p: Place): string {
+  return `${p.lat.toFixed(3)},${p.lon.toFixed(3)}`;
+}
+
+/** Between two azimuths, the short way round (0–360). */
+export function lerpAz(a: number, b: number, f: number): number {
+  const d = ((b - a + 540) % 360) - 180;
+  return (a + d * f + 360) % 360;
+}
+
 function observer(p: Place): A.Observer {
   return new A.Observer(p.lat, p.lon, p.alt);
 }
@@ -44,8 +55,13 @@ export function dayOf(t: Date): Day {
   return { y: t.getFullYear(), m: t.getMonth(), d: t.getDate() };
 }
 
-export function dayStart(day: Day): Date {
+function dayStart(day: Day): Date {
   return new Date(day.y, day.m, day.d, 0, 0, 0);
+}
+
+/** "Dec 22" in the user's language. */
+export function fmtDay(d: Day): string {
+  return dayStart(d).toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
 export function sameDay(a: Day, b: Day): boolean {

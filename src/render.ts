@@ -1,6 +1,6 @@
 import { DEG, Quat, Vec3, dirFromAzAlt, rotate, conj } from './quat';
 import { Cover, Frame, focalPx } from './camera-model';
-import type { PathPoint } from './astro';
+import { PathPoint, lerpAz } from './astro';
 
 export interface View {
   q: Quat; // corrected screen → world
@@ -10,6 +10,8 @@ export interface View {
   dw: number; // display size, CSS pixels
   dh: number;
 }
+
+export const COLORS = { main: '#ffd23f', june: '#ff9d5c', december: '#8fd0ff', a: '#ff6ad5', b: '#5fffe0' };
 
 const NEAR = 0.02;
 const HALO = 'rgba(0,0,0,0.55)';
@@ -265,11 +267,8 @@ export interface PathStyle {
   color: string;
   width: number;
   dash?: number[];
-  hours?: boolean;
   /** Label priority for this path's hour numbers (higher wins when they collide). */
   hourPriority?: number;
-  /** Label sunrise and sunset (hh:mm) where the path crosses the horizon. */
-  riseSet?: boolean;
 }
 
 /** Opacity of the part of a path below the horizon (night). */
@@ -277,7 +276,7 @@ const NIGHT = 0.4;
 
 /**
  * A sun path over the full 24 hours: solid above the horizon, faded below it, with
- * optional dots and 24-hour labels on each whole hour.
+ * a tick at sunrise and sunset and a dot on each whole hour. Their labels are LabelLayout's.
  */
 export function drawPath(ctx: CanvasRenderingContext2D, v: View, pts: PathPoint[], s: PathStyle): void {
   ctx.save();
@@ -292,7 +291,7 @@ export function drawPath(ctx: CanvasRenderingContext2D, v: View, pts: PathPoint[
   for (let i = 0; i < pts.length; i++) {
     const p = pts[i];
     if (i > 0 && pts[i - 1].alt >= H !== p.alt >= H) {
-      const x = horizonCross(pts[i - 1], p);
+      const x = dirFromAzAlt(crossing(pts[i - 1], p).az, H);
       run.push(x);
       (pts[i - 1].alt >= H ? day : night).push(run);
       run = [x];
@@ -311,36 +310,32 @@ export function drawPath(ctx: CanvasRenderingContext2D, v: View, pts: PathPoint[
   haloStroke(ctx, s.color, s.width);
   ctx.setLineDash([]);
 
-  if (s.riseSet) {
-    for (const c of horizonCrossings(pts)) {
-      const q = displayPoint(v, dirFromAzAlt(c.az, H));
-      if (!q || q[0] < -20 || q[0] > v.dw + 20 || q[1] < -20 || q[1] > v.dh + 20) continue;
-      // A short upright tick on the horizon.
-      ctx.beginPath();
-      ctx.moveTo(q[0], q[1] - 7);
-      ctx.lineTo(q[0], q[1] + 7);
-      haloStroke(ctx, s.color, 2);
-    }
+  for (const c of horizonCrossings(pts)) {
+    const q = displayPoint(v, dirFromAzAlt(c.az, H));
+    if (!q || q[0] < -20 || q[0] > v.dw + 20 || q[1] < -20 || q[1] > v.dh + 20) continue;
+    // A short upright tick on the horizon.
+    ctx.beginPath();
+    ctx.moveTo(q[0], q[1] - 7);
+    ctx.lineTo(q[0], q[1] + 7);
+    haloStroke(ctx, s.color, 2);
   }
 
-  if (s.hours) {
-    const r = dotRadius(s);
-    for (const up of [false, true]) {
-      ctx.beginPath();
-      for (const p of pts) {
-        if (!isHourMark(p, pts) || (p.alt >= H) !== up) continue;
-        const q = displayPoint(v, dirFromAzAlt(p.az, p.alt));
-        if (!q || q[0] < -20 || q[0] > v.dw + 20 || q[1] < -20 || q[1] > v.dh + 20) continue;
-        ctx.moveTo(q[0] + r, q[1]);
-        ctx.arc(q[0], q[1], r, 0, Math.PI * 2);
-      }
-      ctx.globalAlpha = up ? 1 : NIGHT + 0.15;
-      ctx.strokeStyle = HALO;
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.fillStyle = s.color;
-      ctx.fill();
+  const r = dotRadius(s);
+  for (const up of [false, true]) {
+    ctx.beginPath();
+    for (const p of pts) {
+      if (!isHourMark(p, pts) || (p.alt >= H) !== up) continue;
+      const q = displayPoint(v, dirFromAzAlt(p.az, p.alt));
+      if (!q || q[0] < -20 || q[0] > v.dw + 20 || q[1] < -20 || q[1] > v.dh + 20) continue;
+      ctx.moveTo(q[0] + r, q[1]);
+      ctx.arc(q[0], q[1], r, 0, Math.PI * 2);
     }
+    ctx.globalAlpha = up ? 1 : NIGHT + 0.15;
+    ctx.strokeStyle = HALO;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = s.color;
+    ctx.fill();
   }
   ctx.restore();
 }
@@ -356,44 +351,40 @@ function isHourMark(p: PathPoint, pts: PathPoint[]): boolean {
 
 /** The labels of one path (sunrise and sunset times, hour numbers) and the marks they keep clear of. */
 function pathLabels({ pts, style: s }: PathLayer, labels: Label[], obstacles: Obstacle[]): void {
-  if (s.riseSet) {
-    for (const c of horizonCrossings(pts)) {
-      const dir = dirFromAzAlt(c.az, H);
-      obstacles.push({ dir, box: around(3, 8) });
-      labels.push({
-        key: `${s.color} ${c.rising ? 'rise' : 'set'}`,
-        text: fmtTime(c.t),
-        size: 13,
-        weight: 700,
-        color: s.color,
-        pill: true,
-        // Above every hour number (they can be read off the line).
-        priority: 80 + (s.hourPriority ?? 50) / 10,
-        dir,
-        at: [[0, 20], [0, -20], [44, 18], [-44, 18], [0, 38], [44, -18], [-44, -18], [0, -38]],
-      });
-    }
-  }
-  if (s.hours) {
-    const r = dotRadius(s) + 1;
-    pts.forEach((p, i) => {
-      if (!isHourMark(p, pts)) return;
-      const up = p.alt >= H;
-      const dir = dirFromAzAlt(p.az, p.alt);
-      obstacles.push({ dir, box: around(r, r) });
-      labels.push({
-        key: `${s.color} ${i}`,
-        text: String(p.hour),
-        size: 16,
-        weight: 700,
-        color: s.color,
-        alpha: up ? 1 : 0.7,
-        priority: (s.hourPriority ?? 50) - (up ? 0 : 5),
-        dir,
-        at: [[0, -16], [0, 17]],
-      });
+  for (const c of horizonCrossings(pts)) {
+    const dir = dirFromAzAlt(c.az, H);
+    obstacles.push({ dir, box: around(3, 8) });
+    labels.push({
+      key: `${s.color} ${c.rising ? 'rise' : 'set'}`,
+      text: fmtTime(c.t),
+      size: 13,
+      weight: 700,
+      color: s.color,
+      pill: true,
+      // Above every hour number (they can be read off the line).
+      priority: 80 + (s.hourPriority ?? 50) / 10,
+      dir,
+      at: [[0, 20], [0, -20], [44, 18], [-44, 18], [0, 38], [44, -18], [-44, -18], [0, -38]],
     });
   }
+  const r = dotRadius(s) + 1;
+  pts.forEach((p, i) => {
+    if (!isHourMark(p, pts)) return;
+    const up = p.alt >= H;
+    const dir = dirFromAzAlt(p.az, p.alt);
+    obstacles.push({ dir, box: around(r, r) });
+    labels.push({
+      key: `${s.color} ${i}`,
+      text: String(p.hour),
+      size: 16,
+      weight: 700,
+      color: s.color,
+      alpha: up ? 1 : 0.7,
+      priority: (s.hourPriority ?? 50) - (up ? 0 : 5),
+      dir,
+      at: [[0, -16], [0, 17]],
+    });
+  });
 }
 
 // Sunrise and sunset are when the sun's upper edge meets the horizon. Path altitudes are
@@ -402,36 +393,23 @@ const H = -0.2666;
 
 const timeFmt = new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 /** Local clock time to the nearest minute, 24-hour, like the hour marks. */
-export function fmtTime(t: Date): string {
+function fmtTime(t: Date): string {
   return timeFmt.format(new Date(Math.round(t.getTime() / 60000) * 60000));
+}
+
+/** Where and when the path between two points crosses the horizon. */
+function crossing(a: PathPoint, b: PathPoint): { t: Date; az: number; rising: boolean } {
+  const f = (H - a.alt) / (b.alt - a.alt);
+  return { t: new Date(a.t.getTime() + (b.t.getTime() - a.t.getTime()) * f), az: lerpAz(a.az, b.az, f), rising: b.alt > a.alt };
 }
 
 /** Where and when a path crosses the horizon: sunrise (rising) and sunset, by interpolation. */
 export function horizonCrossings(pts: PathPoint[]): { t: Date; az: number; rising: boolean }[] {
-  const out: { t: Date; az: number; rising: boolean }[] = [];
+  const out = [];
   for (let i = 1; i < pts.length; i++) {
-    const a = pts[i - 1];
-    const b = pts[i];
-    if (a.alt >= H === b.alt >= H) continue;
-    const f = (H - a.alt) / (b.alt - a.alt);
-    let daz = b.az - a.az;
-    if (daz > 180) daz -= 360;
-    if (daz < -180) daz += 360;
-    out.push({
-      t: new Date(a.t.getTime() + (b.t.getTime() - a.t.getTime()) * f),
-      az: (a.az + daz * f + 360) % 360,
-      rising: b.alt > a.alt,
-    });
+    if (pts[i - 1].alt >= H !== pts[i].alt >= H) out.push(crossing(pts[i - 1], pts[i]));
   }
   return out;
-}
-
-function horizonCross(a: PathPoint, b: PathPoint): Vec3 {
-  const t = (H - a.alt) / (b.alt - a.alt);
-  let daz = b.az - a.az;
-  if (daz > 180) daz -= 360;
-  if (daz < -180) daz += 360;
-  return dirFromAzAlt(a.az + daz * t, H);
 }
 
 const COMPASS: Record<number, string> = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' };

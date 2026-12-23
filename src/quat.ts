@@ -25,7 +25,7 @@ export function conj(q: Quat): Quat {
   return [-q[0], -q[1], -q[2], q[3]];
 }
 
-export function normalize(q: Quat): Quat {
+function normalize(q: Quat): Quat {
   const n = Math.hypot(q[0], q[1], q[2], q[3]) || 1;
   return [q[0] / n, q[1] / n, q[2] / n, q[3] / n];
 }

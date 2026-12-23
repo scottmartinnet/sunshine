@@ -1,32 +1,18 @@
 import { version } from '../package.json';
 import { fillIcons } from './md';
-import {
-  Day,
-  PathPoint,
-  dayFromIndex,
-  declinationAt,
-  dayOf,
-  daysInYear,
-  declinationTable,
-  indexOfDay,
-  declinationCrossings,
-  daysWithin,
-  sameDay,
-  solstices,
-  sunPath,
-  sunPosition,
-} from './astro';
-import { Camera } from './camera';
-import { Cover, Frame, correctedQ, coverFit, focalPx, project, unproject } from './camera-model';
-import { DEG, Quat, Vec3, azAltFromDir, dirFromAzAlt, rotate } from './quat';
-import { LabelLayout, PathLayer, PathStyle, View, displayPoint, drawCompass, drawPath, drawSeenSun, drawSun } from './render';
+import { Day, PathPoint, dayOf, fmtDay, placeKey, sameDay, solstices, sunPath, sunPosition } from './astro';
+import { Camera, FrameReader } from './camera';
+import { Frame, correctedQ, coverFit, focalPx, project, unproject } from './camera-model';
+import { cameraInfo, saveDiag } from './diag';
+import { $, Slider } from './dom';
+import { FovFromMotion, toGray } from './fovmotion';
+import { Measure } from './measure';
+import { DEG, Quat, Vec3, dirFromAzAlt, rotate } from './quat';
+import { Box, COLORS, LabelLayout, PathLayer, PathStyle, View, drawCompass, drawPath, drawSeenSun, drawSun } from './render';
 import { Fix, Orientation, savePlace, savedPlace, watchLocation } from './sensors';
 import { SunLock, findBrightest, luminance } from './sunlock';
-import { FovFromMotion, toGray } from './fovmotion';
+import { Zoom } from './zoom';
 
-const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-/** Material Web slider (md-slider): numeric value, min, max. */
-type Slider = HTMLElement & { value: number; min: number; max: number; step: number };
 fillIcons();
 
 const video = $<HTMLVideoElement>('cam');
@@ -41,18 +27,8 @@ const ui = {
   date: $<HTMLInputElement>('date'),
   time: $<HTMLInputElement>('time'),
   now: $<HTMLButtonElement>('now'),
-  measureBtn: $<HTMLButtonElement>('measureBtn'),
   freezeBtn: $<HTMLButtonElement>('freezeBtn'),
   settingsBtn: $<HTMLButtonElement>('settingsBtn'),
-  measure: $('measure'),
-  sliderA: $<Slider>('sliderA'),
-  sliderB: $<Slider>('sliderB'),
-  addB: $<HTMLButtonElement>('addB'),
-  removeB: $<HTMLButtonElement>('removeB'),
-  rowB: $('rowB'),
-  labelA: $('labelA'),
-  labelB: $('labelB'),
-  window: $('window'),
   settings: $('settings'),
   fov: $<Slider>('fov'),
   fovVal: $('fovVal'),
@@ -98,8 +74,6 @@ const fovMotion = new FovFromMotion();
 let place: Fix | null = savedPlace();
 let live = true; // date/time follow the clock
 let selected = new Date();
-let measuring = false;
-let useB = false; // second measurement path shown
 let frozen: { image: HTMLCanvasElement; screenQ: Quat; frame: Frame; diag: object } | null = null;
 let fovSource: FovSource = fovSetting.source;
 
@@ -113,153 +87,35 @@ interface PathSet {
 }
 let paths: PathSet | null = null;
 let lastView: View | null = null; // the view last drawn, for hit-testing touches
-const dayPaths = new Map<string, PathPoint[]>(); // measurement paths by day, small cache
-let declTable: { year: number; table: number[] } | null = null;
+const zoom = new Zoom(); // of the frozen view
+const measure = new Measure({
+  place: () => place,
+  selected: () => selected,
+  view: () => lastView,
+  mainPath: () => paths?.main ?? null,
+});
 
 // ---------- Helpers ----------
 
-const fmtDay = (d: Day) => new Date(d.y, d.m, d.d).toLocaleDateString([], { month: 'short', day: 'numeric' });
-const dayFmt = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric' });
-/** "Feb 3 – 25", "Jan 30 – Feb 2"; a range over New Year keeps its order. */
-const fmtRange = (a: Day, b: Day) => {
-  const da = new Date(a.y, a.m, a.d);
-  const db = new Date(b.y, b.m, b.d);
-  return db >= da ? dayFmt.formatRange(da, db) : `${fmtDay(a)} – ${fmtDay(b)}`;
-};
 const pad = (n: number) => String(n).padStart(2, '0');
 
+let toastTimer = 0;
 function toast(msg: string, ms = 4000): void {
   ui.toast.textContent = msg;
   ui.toast.hidden = false;
-  clearTimeout((toast as unknown as { t?: number }).t);
-  (toast as unknown as { t?: number }).t = window.setTimeout(() => (ui.toast.hidden = true), ms);
-}
-
-function placeKey(): string {
-  return place ? `${place.lat.toFixed(3)},${place.lon.toFixed(3)}` : '';
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => (ui.toast.hidden = true), ms);
 }
 
 function ensurePaths(): void {
   if (!place) return;
   const day = dayOf(selected);
-  const key = `${placeKey()}|${day.y}-${day.m}-${day.d}`;
+  const key = `${placeKey(place)}|${day.y}-${day.m}-${day.d}`;
   if (paths?.key === key) return;
   const s = solstices(day.y);
   const juneDay = dayOf(s.june);
   const decDay = dayOf(s.december);
   paths = { key, main: sunPath(place, day), june: sunPath(place, juneDay), december: sunPath(place, decDay), juneDay, decDay };
-}
-
-function measureYear(): number {
-  return selected.getFullYear();
-}
-
-function ensureDeclTable(): number[] {
-  const y = measureYear();
-  if (declTable?.year !== y) declTable = { year: y, table: declinationTable(y) };
-  return declTable.table;
-}
-
-// Measurement sliders sweep the sun's path evenly from the December solstice (0) to the
-// June solstice (SLIDER_MAX), i.e. linearly in the sun's declination.
-const SLIDER_MAX = 1000;
-
-function sliderDec(value: number): number {
-  const t = ensureDeclTable();
-  const lo = Math.min(...t);
-  const hi = Math.max(...t);
-  return lo + ((hi - lo) * value) / SLIDER_MAX;
-}
-
-function sliderForDay(index: number): number {
-  const t = ensureDeclTable();
-  const lo = Math.min(...t);
-  const hi = Math.max(...t);
-  return Math.round(((t[index] - lo) / (hi - lo)) * SLIDER_MAX);
-}
-
-function dayPath(index: number): PathPoint[] | null {
-  if (!place) return null;
-  const n = daysInYear(measureYear());
-  const day = dayFromIndex(measureYear(), Math.max(0, Math.min(n - 1, index)));
-  const key = `${placeKey()}|${day.y}-${day.m}-${day.d}`;
-  let pts = dayPaths.get(key);
-  if (!pts) {
-    pts = sunPath(place, day, 5);
-    dayPaths.set(key, pts);
-    if (dayPaths.size > 16) dayPaths.delete(dayPaths.keys().next().value!);
-  }
-  return pts;
-}
-
-/** The path for a slider position: blended between the two days around the first matching date, so it moves smoothly. */
-function measurePath(value: number, pick = 0): PathPoint[] | null {
-  const xs = declinationCrossings(ensureDeclTable(), sliderDec(value));
-  const x = xs[Math.min(pick, xs.length - 1)];
-  if (x === undefined) return null;
-  const i = Math.floor(x);
-  const f = x - i;
-  const a = dayPath(i);
-  const b = dayPath(i + 1);
-  if (!a) return null;
-  if (!b || f < 1e-3 || a.length !== b.length) return a;
-  return a.map((p, k) => {
-    const q = b[k];
-    let daz = q.az - p.az;
-    if (daz > 180) daz -= 360;
-    if (daz < -180) daz += 360;
-    return { ...p, az: (p.az + daz * f + 360) % 360, alt: p.alt + (q.alt - p.alt) * f };
-  });
-}
-
-/** Which of its two dates each measurement path shows hour marks and times for. */
-const pick = { a: 0, b: 0 };
-
-function matchNames(value: number): string[] {
-  const y = measureYear();
-  return declinationCrossings(ensureDeclTable(), sliderDec(value)).map((x) => fmtDay(dayFromIndex(y, Math.round(x))));
-}
-
-/** The matching dates as tappable chips; the picked one is highlighted. */
-type Chip = HTMLElement & { label: string; selected: boolean };
-const chipSets = new Map<HTMLElement, { text: HTMLSpanElement; chips: Chip[] }>();
-
-function renderDateChips(el: HTMLElement, value: number, line: 'a' | 'b'): void {
-  // Built once and updated in place: Material chips are costly to create on every drag step.
-  let set = chipSets.get(el);
-  if (!set) {
-    const text = document.createElement('span');
-    const chips = [0, 1].map((i) => {
-      const c = document.createElement('md-filter-chip') as Chip;
-      c.addEventListener('click', () => {
-        pick[line] = i;
-        c.selected = true; // a tap on the picked chip must not unselect it
-        updateMeasureUi();
-      });
-      return c;
-    });
-    el.replaceChildren(text, ...chips);
-    set = { text, chips };
-    chipSets.set(el, set);
-  }
-  const names = matchNames(value);
-  const two = names.length === 2;
-  const chosen = Math.min(pick[line], names.length - 1);
-  set.text.hidden = two;
-  set.text.textContent = two ? '' : names.length ? `${names[0]} (solstice)` : '';
-  set.chips.forEach((c, i) => {
-    c.hidden = !two;
-    if (!two) return;
-    if (c.label !== names[i]) c.label = names[i];
-    if (c.selected !== (i === chosen)) c.selected = i === chosen;
-    c.title = i === chosen ? 'Hour marks and times are for this date' : 'Show hour marks and times for this date';
-  });
-}
-
-/** Legend text for a measurement path: its dates, as before the date picker. */
-function legendDates(value: number): string {
-  const names = matchNames(value);
-  return names.length === 1 ? `${names[0]} (solstice)` : names.join(' · ');
 }
 
 // ---------- UI updates ----------
@@ -268,58 +124,6 @@ function syncDateInputs(): void {
   ui.date.value = `${selected.getFullYear()}-${pad(selected.getMonth() + 1)}-${pad(selected.getDate())}`;
   ui.time.value = `${pad(selected.getHours())}:${pad(selected.getMinutes())}`;
   ui.now.classList.toggle('on', live);
-}
-
-function setupSliders(): void {
-  for (const sl of [ui.sliderA, ui.sliderB]) sl.max = SLIDER_MAX;
-  const n = daysInYear(measureYear());
-  const today = indexOfDay(dayOf(selected));
-  ui.sliderA.value = sliderForDay(today);
-  ui.sliderB.value = sliderForDay(Math.min(n - 1, today + 30));
-  updateMeasureUi();
-}
-
-/** Coalesce rapid updates (slider and line drags) into one per frame. */
-let measureUiQueued = false;
-function scheduleMeasureUi(): void {
-  if (measureUiQueued) return;
-  measureUiQueued = true;
-  requestAnimationFrame(() => {
-    measureUiQueued = false;
-    updateMeasureUi();
-  });
-}
-
-function updateMeasureUi(): void {
-  const a = Number(ui.sliderA.value);
-  const b = Number(ui.sliderB.value);
-  ui.rowB.hidden = !useB;
-  ui.addB.hidden = useB;
-  renderDateChips(ui.labelA, a, 'a');
-  if (useB) renderDateChips(ui.labelB, b, 'b');
-  if (useB) {
-    const y = measureYear();
-    const da = sliderDec(a);
-    const db = sliderDec(b);
-    const table = ensureDeclTable();
-    const runs = daysWithin(table, Math.min(da, db), Math.max(da, db));
-    const n = daysInYear(y);
-    // Snap run ends to the same rounded crossing dates the A and B readouts show.
-    const xs = [...declinationCrossings(table, da), ...declinationCrossings(table, db)];
-    const snap = (i: number) => {
-      const x = xs.find((v) => Math.abs(v - i) <= 1);
-      return x === undefined ? i : Math.round(x);
-    };
-    const parts = runs.map(([r0, r1]) => {
-      const s0 = snap(r0);
-      const s1 = snap(r1);
-      const len = s1 >= s0 ? s1 - s0 + 1 : n - s0 + s1 + 1;
-      return `${fmtRange(dayFromIndex(y, s0), dayFromIndex(y, s1))} (${len}d)`;
-    });
-    ui.window.textContent = parts.length ? `A–B: ${parts.join(', ')}` : '';
-  } else {
-    ui.window.textContent = '';
-  }
 }
 
 function updateFovUi(): void {
@@ -361,6 +165,8 @@ setInterval(() => {
 
 // ---------- Start / permissions ----------
 
+const noCamera = () => toast('No camera: paths are drawn over a plain sky.', 6000);
+
 let started = false;
 
 /**
@@ -380,7 +186,7 @@ async function begin(fromTap: boolean): Promise<void> {
   if (!started) {
     started = true;
     // Don't wait for the camera: an unanswered or denied prompt must not hold the Start screen.
-    camera.start().catch(() => toast('No camera: paths are drawn over a plain sky.', 6000));
+    camera.start().catch(noCamera);
     watchLocation(
       (f) => {
         place = f;
@@ -430,16 +236,17 @@ async function autoStart(): Promise<void> {
 }
 
 async function requestWakeLock(): Promise<void> {
-  const nav = navigator as Navigator & { wakeLock?: { request(type: 'screen'): Promise<unknown> } };
   try {
-    await nav.wakeLock?.request('screen');
+    await navigator.wakeLock?.request('screen');
   } catch {
     /* not supported or refused */
   }
 }
-// The wake lock is released when the page is hidden; take it again on return.
+// The wake lock is released when the page is hidden, and phones may stop the camera: take both back on return.
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && ui.start.hidden) requestWakeLock();
+  if (document.visibilityState !== 'visible') return;
+  if (ui.start.hidden) requestWakeLock();
+  if (started) camera.resume().catch(noCamera);
 });
 
 function onPlaceChanged(): void {
@@ -476,32 +283,14 @@ function afterDateChange(): void {
   ensurePaths();
   if (selected.getFullYear() !== lastYear) {
     lastYear = selected.getFullYear();
-    setupSliders();
+    measure.resetSliders();
   }
 }
-
-function setMeasuring(on: boolean): void {
-  measuring = on;
-  ui.measure.hidden = !measuring;
-  ui.measureBtn.classList.toggle('on', measuring);
-  if (measuring) updateMeasureUi();
-}
-ui.measureBtn.addEventListener('click', () => setMeasuring(!measuring));
-ui.sliderA.addEventListener('input', scheduleMeasureUi);
-ui.sliderB.addEventListener('input', scheduleMeasureUi);
-ui.addB.addEventListener('click', () => {
-  useB = true;
-  updateMeasureUi();
-});
-ui.removeB.addEventListener('click', () => {
-  useB = false;
-  updateMeasureUi();
-});
 
 ui.freezeBtn.addEventListener('click', () => {
   if (frozen) {
     frozen = null;
-    resetZoom();
+    zoom.reset();
   } else {
     const q = orientation.screenQ();
     const image = camera.snapshot();
@@ -525,7 +314,7 @@ ui.settingsBtn.addEventListener('click', () => {
 });
 // Diagnostics in Settings are off unless asked for; the choice is remembered.
 const DEBUG_KEY = 'sunshine.debug';
-const debugToggle = document.getElementById('debugToggle') as HTMLElement & { selected: boolean };
+const debugToggle = $<HTMLElement & { selected: boolean }>('debugToggle');
 debugToggle.selected = localStorage.getItem(DEBUG_KEY) === '1';
 ui.settings.classList.toggle('debug-on', debugToggle.selected);
 debugToggle.addEventListener('change', () => {
@@ -533,13 +322,13 @@ debugToggle.addEventListener('change', () => {
   localStorage.setItem(DEBUG_KEY, debugToggle.selected ? '1' : '0');
 });
 ui.closeSettings.addEventListener('click', () => (ui.settings.hidden = true));
-const about = document.getElementById('about')!;
-document.getElementById('version')!.textContent = version;
-document.getElementById('aboutBtn')!.addEventListener('click', () => {
+const about = $('about');
+$('version').textContent = version;
+$('aboutBtn').addEventListener('click', () => {
   ui.settings.hidden = true;
   about.hidden = false;
 });
-document.getElementById('closeAbout')!.addEventListener('click', () => (about.hidden = true));
+$('closeAbout').addEventListener('click', () => (about.hidden = true));
 ui.fov.addEventListener('input', () => {
   const v = Number(ui.fov.value);
   cameraFov = v;
@@ -552,7 +341,7 @@ ui.fovAuto.addEventListener('click', () => {
   localStorage.removeItem(FOV_KEY);
   fovSource = 'default';
   cameraFov = DEFAULT_FOV;
-  fovMotion.onEstimate?.(0, fovMotion.estimates.length);
+  fovMotion.onEstimate?.();
   updateFovUi();
 });
 ui.toast.addEventListener('click', () => (ui.toast.hidden = true));
@@ -597,8 +386,7 @@ function lockStatus(): string {
 
 // ---------- Sun lock: detection ----------
 
-const det = document.createElement('canvas');
-const detCtx = det.getContext('2d', { willReadFrequently: true })!;
+const detReader = new FrameReader(camera, 240);
 let lum: Uint8Array | undefined;
 let sunTooLow = false;
 
@@ -619,15 +407,10 @@ function detectTick(): void {
   if (orientation.angularSpeed() > 25) return; // video and sensors drift apart while turning
   const sunDir = dirFromAzAlt(sun.az, sun.alt);
 
-  const k = 240 / Math.max(frame.w, frame.h);
-  const w = Math.round(frame.w * k);
-  const h = Math.round(frame.h * k);
-  if (det.width !== w || det.height !== h) {
-    det.width = w;
-    det.height = h;
-  }
-  detCtx.drawImage(video, 0, 0, w, h);
-  lum = luminance(detCtx.getImageData(0, 0, w, h).data, lum);
+  const small = detReader.read();
+  if (!small) return;
+  const { w, h, k } = small;
+  lum = luminance(small.rgba, lum);
 
   const perDeg = focalPx({ w, h }, cameraFov) * DEG; // pixels per degree at the centre
   const blob = findBrightest(lum, w, h, 6 * perDeg, perDeg, (x, y) =>
@@ -662,22 +445,11 @@ setInterval(detectTick, 100);
 
 // ---------- Field of view from motion ----------
 
-const fovCanvas = document.createElement('canvas');
-const fovCtx = fovCanvas.getContext('2d', { willReadFrequently: true })!;
-
-function grabGray() {
-  const frame = camera.frame();
-  if (!frame) return null;
-  const k = 160 / Math.max(frame.w, frame.h);
-  const w = Math.round(frame.w * k);
-  const h = Math.round(frame.h * k);
-  if (fovCanvas.width !== w || fovCanvas.height !== h) {
-    fovCanvas.width = w;
-    fovCanvas.height = h;
-  }
-  fovCtx.drawImage(video, 0, 0, w, h);
-  return toGray(fovCtx.getImageData(0, 0, w, h).data, w, h);
-}
+const fovReader = new FrameReader(camera, 160);
+const grabGray = () => {
+  const small = fovReader.read();
+  return small && toGray(small.rgba, small.w, small.h);
+};
 
 fovMotion.onEstimate = () => {
   if (!ui.settings.hidden) updateFovUi();
@@ -699,13 +471,13 @@ setInterval(() => {
 // ---------- Panel boxes (labels slide under them) ----------
 
 // Measured only when the panels change size, not every frame: reading layout each frame is costly.
-let panelBoxCache: { x0: number; y0: number; x1: number; y1: number }[] | null = null;
-const panelEls = [document.getElementById('info')!, document.getElementById('bottom')!];
+let panelBoxCache: Box[] | null = null;
+const panelEls = [$('info'), $('bottom')];
 const panelObserver = new ResizeObserver(() => (panelBoxCache = null));
 panelEls.forEach((el) => panelObserver.observe(el));
 window.addEventListener('resize', () => (panelBoxCache = null));
 
-function panelBoxes(): { x0: number; y0: number; x1: number; y1: number }[] {
+function panelBoxes(): Box[] {
   if (!panelBoxCache) {
     panelBoxCache = [];
     for (const el of panelEls) {
@@ -741,223 +513,21 @@ function collectDiag(screenQ: Quat, frame: Frame): object {
     orientation: orientation.snapshot(),
     fov: { value: cameraFov, source: fovSource, motion: { estimates: fovMotion.estimates, stats: fovMotion.stats } },
     detections: detections.map((d) => ({ ...d, ageMs: now - (d as { t: number }).t })),
-    camera: cameraInfo(),
+    camera: cameraInfo(video),
   };
 }
 
-function cameraInfo(): object | null {
-  const track = (camera.video.srcObject as MediaStream | null)?.getVideoTracks()[0];
-  if (!track) return null;
-  return { label: track.label, settings: track.getSettings(), capabilities: track.getCapabilities?.() };
-}
-
-async function downloadDiag(): Promise<void> {
-  if (!frozen) {
-    toast('Freeze the view first, then download.');
-    return;
-  }
-  const data = {
-    app: 'sunshine',
-    version,
-    userAgent: navigator.userAgent,
-    ...frozen.diag,
-    zoom: { ...zoom },
-    // The camera picture as captured, and the screen as drawn over it.
-    rawFrame: frozen.image.width ? frozen.image.toDataURL('image/jpeg', 0.92) : null,
-    screen: canvas.toDataURL('image/jpeg', 0.85),
-  };
-  const name = `sunshine-diag-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
-  const file = new File([JSON.stringify(data)], name, { type: 'application/json' });
-  const nav = navigator as Navigator & { canShare?: (d: { files: File[] }) => boolean };
-  if (nav.canShare?.({ files: [file] })) {
-    try {
-      await navigator.share({ files: [file] });
-      return;
-    } catch {
-      /* cancelled or refused: fall back to a download */
-    }
-  }
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(file);
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-}
-document.getElementById('diagDownload')!.addEventListener('click', () => void downloadDiag());
-
-// ---------- Dragging paths ----------
-
-// A and B can be dragged straight on the view; grabbing today's path starts A there.
-const GRAB_PX = 26;
-
-/** Distance in display pixels from (x, y) to a drawn path. */
-function distToPath(v: View, pts: PathPoint[], x: number, y: number): number {
-  let best = Infinity;
-  let prev: [number, number] | null = null;
-  for (const p of pts) {
-    const d = displayPoint(v, dirFromAzAlt(p.az, p.alt));
-    if (d && prev && Math.hypot(d[0] - prev[0], d[1] - prev[1]) < 400) {
-      const [ax, ay] = prev;
-      const dx = d[0] - ax;
-      const dy = d[1] - ay;
-      const len2 = dx * dx + dy * dy || 1;
-      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2));
-      best = Math.min(best, Math.hypot(x - ax - t * dx, y - ay - t * dy));
-    }
-    prev = d;
-  }
-  return best;
-}
-
-/** Which line a touch at (x, y) grabs, if any. */
-function lineAt(x: number, y: number): 'a' | 'b' | 'main' | null {
-  const v = lastView;
-  if (!v || !place) return null;
-  const cands: ['a' | 'b' | 'main', PathPoint[] | null][] = [];
-  if (measuring) {
-    cands.push(['a', measurePath(Number(ui.sliderA.value), pick.a)]);
-    if (useB) cands.push(['b', measurePath(Number(ui.sliderB.value), pick.b)]);
-  }
-  cands.push(['main', paths?.main ?? null]);
-  let best: 'a' | 'b' | 'main' | null = null;
-  let bestD = GRAB_PX;
-  for (const [name, pts] of cands) {
-    if (!pts) continue;
-    const d = distToPath(v, pts, x, y);
-    if (d < bestD) [best, bestD] = [name, d];
-  }
-  return best;
-}
-
-/** Slider value whose path runs through display point (x, y). */
-function sliderAt(x: number, y: number): number | null {
-  const v = lastView;
-  if (!v || !place) return null;
-  const px: [number, number] = [(x - v.cover.ox) / v.cover.scale, (y - v.cover.oy) / v.cover.scale];
-  const { az, alt } = azAltFromDir(unproject(v.q, px, v.frame, v.fov));
-  const t = ensureDeclTable();
-  const lo = Math.min(...t);
-  const hi = Math.max(...t);
-  const dec = declinationAt(place.lat, az, alt);
-  return Math.max(0, Math.min(SLIDER_MAX, ((dec - lo) / (hi - lo)) * SLIDER_MAX));
-}
-
-function enableLineDrag(el: HTMLElement): void {
-  let drag: { id: number; slider: Slider } | null = null;
-  const move = (x: number, y: number) => {
-    const val = drag && sliderAt(x, y);
-    if (!drag || val === null) return;
-    drag.slider.value = Math.round(val);
-    scheduleMeasureUi();
-  };
-  el.addEventListener(
-    'pointerdown',
-    (e) => {
-      if (drag) {
-        e.stopImmediatePropagation(); // one line at a time; ignore extra fingers
-        return;
-      }
-      const hit = lineAt(e.clientX, e.clientY);
-      if (!hit) return;
-      e.stopImmediatePropagation();
-      if (hit === 'main') {
-        if (!measuring) setMeasuring(true);
-        drag = { id: e.pointerId, slider: ui.sliderA };
-      } else {
-        drag = { id: e.pointerId, slider: hit === 'a' ? ui.sliderA : ui.sliderB };
-      }
-      el.setPointerCapture(e.pointerId);
-      el.style.cursor = 'grabbing';
-      move(e.clientX, e.clientY);
-    },
-    { capture: true },
-  );
-  el.addEventListener('pointermove', (e) => {
-    if (drag?.id === e.pointerId) move(e.clientX, e.clientY);
-    else if (!drag && e.pointerType === 'mouse' && e.buttons === 0) el.style.cursor = lineAt(e.clientX, e.clientY) ? 'grab' : '';
-  });
-  const end = (e: PointerEvent) => {
-    if (drag?.id !== e.pointerId) return;
-    drag = null;
-    el.style.cursor = '';
-  };
-  el.addEventListener('pointerup', end);
-  el.addEventListener('pointercancel', end);
-}
-
-// ---------- Zoom (frozen view only) ----------
-
-// Display-space transform p → p·z + t, applied on top of the cover fit.
-const zoom = { z: 1, tx: 0, ty: 0 };
-const MAX_ZOOM = 8;
-
-function resetZoom(): void {
-  zoom.z = 1;
-  zoom.tx = zoom.ty = 0;
-}
-
-function zoomed(c: Cover): Cover {
-  return { scale: c.scale * zoom.z, ox: c.ox * zoom.z + zoom.tx, oy: c.oy * zoom.z + zoom.ty };
-}
-
-/** Scale by k about display point (mx, my), then move by (dx, dy); keep the screen covered. */
-function zoomBy(k: number, mx: number, my: number, dx = 0, dy = 0): void {
-  const z = Math.max(1, Math.min(MAX_ZOOM, zoom.z * k));
-  k = z / zoom.z;
-  zoom.z = z;
-  zoom.tx = k * (zoom.tx - mx) + mx + dx;
-  zoom.ty = k * (zoom.ty - my) + my + dy;
-  const w = window.innerWidth;
-  const h = window.innerHeight;
-  zoom.tx = Math.min(0, Math.max(w - w * z, zoom.tx));
-  zoom.ty = Math.min(0, Math.max(h - h * z, zoom.ty));
-}
-
-function enableZoom(el: HTMLElement): void {
-  const pts = new Map<number, { x: number; y: number }>();
-  const pinch = () => {
-    const [a, b] = [...pts.values()];
-    return { mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) };
-  };
-  el.addEventListener('pointerdown', (e) => {
-    if (!frozen) return;
-    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  });
-  el.addEventListener('pointermove', (e) => {
-    if (!frozen || !pts.has(e.pointerId)) return;
-    if (pts.size === 2) {
-      const before = pinch();
-      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      const after = pinch();
-      if (before.d > 0) zoomBy(after.d / before.d, before.mx, before.my, after.mx - before.mx, after.my - before.my);
-    } else if (pts.size === 1) {
-      // One finger pans the zoomed picture.
-      const last = pts.get(e.pointerId)!;
-      zoomBy(1, 0, 0, e.clientX - last.x, e.clientY - last.y);
-      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    }
-  });
-  const up = (e: PointerEvent) => pts.delete(e.pointerId);
-  el.addEventListener('pointerup', up);
-  el.addEventListener('pointercancel', up);
-  // Trackpad pinch and ctrl/⌘-scroll arrive as wheel events.
-  el.addEventListener(
-    'wheel',
-    (e) => {
-      if (!frozen) return;
-      e.preventDefault();
-      zoomBy(Math.exp(-e.deltaY / 200), e.clientX, e.clientY);
-    },
-    { passive: false },
-  );
-}
+$('diagDownload').addEventListener('click', () => {
+  if (!frozen) toast('Freeze the view first, then download.');
+  else void saveDiag({ ...frozen.diag, zoom: { z: zoom.z, tx: zoom.tx, ty: zoom.ty } }, frozen.image, canvas);
+});
 
 // ---------- Render loop ----------
 
 // The sun moves 1/240° per second: computing it once a second is plenty for drawing.
 let sunCache: { key: string; pos: { az: number; alt: number } } | null = null;
 function sunAt(p: Fix, t: Date): { az: number; alt: number } {
-  const key = `${placeKey()}|${Math.floor(t.getTime() / 1000)}`;
+  const key = `${placeKey(p)}|${Math.floor(t.getTime() / 1000)}`;
   if (sunCache?.key !== key) sunCache = { key, pos: sunPosition(p, t) };
   return sunCache.pos;
 }
@@ -966,7 +536,14 @@ function virtualFrame(): Frame {
   return { w: window.innerWidth, h: window.innerHeight };
 }
 
+/**
+ * What the last drawn frame showed. A frame is redrawn only when one of these changes, to
+ * save battery: anything new that affects the drawing must be added in frameLoop.
+ */
+let lastDrawn: unknown[] = [];
+
 function resize(): void {
+  lastDrawn = []; // resizing clears the canvas
   // 2× is as sharp as the eye needs for thin lines; 3× screens would draw 2.25× the pixels.
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   canvas.width = Math.round(window.innerWidth * dpr);
@@ -981,9 +558,6 @@ function frameLoop(): void {
   requestAnimationFrame(frameLoop);
   const dw = window.innerWidth;
   const dh = window.innerHeight;
-  const dpr = canvas.width / dw;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, dw, dh);
 
   if (live) {
     const now = new Date();
@@ -998,29 +572,41 @@ function frameLoop(): void {
     }
   }
 
+  updateLockUi();
+  const screenQ = frozen?.screenQ ?? orientation.screenQ();
+  if (!screenQ || !place) {
+    ui.heading.textContent = !place ? 'Waiting for location…' : 'Waiting for orientation…';
+    return;
+  }
+  const status = lockStatus();
+  if (ui.heading.textContent !== status) ui.heading.textContent = status;
+
+  ensurePaths();
   const frame = frozen?.frame ?? camera.frame() ?? virtualFrame();
-  const cover = zoomed(coverFit(frame, dw, dh));
+  const cover = zoom.apply(coverFit(frame, dw, dh));
+  const q = correctedQ(screenQ, lock.correction);
+  const view: View = { q, frame, fov: cameraFov, cover, dw, dh };
+  lastView = view;
+  const today = dayOf(new Date());
+  const sun = sunAt(place, selected);
+  // While the lock is on and sees the sun, a ring marks where it is.
+  const ring = lock.on && !frozen && seenSun && performance.now() - seenSun.t < 500 ? seenSun : null;
+  const measured = measure.shown();
+  const panels = panelBoxes();
+
+  const drawn = [...q, frame.w, frame.h, cameraFov, cover.scale, cover.ox, cover.oy, dw, dh, today.d, sun, paths, ring, frozen, panels, ...measured];
+  if (drawn.length === lastDrawn.length && drawn.every((x, i) => x === lastDrawn[i])) return;
+  lastDrawn = drawn;
+
+  const dpr = canvas.width / dw;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, dw, dh);
   if (frozen && frozen.image.width) {
     ctx.drawImage(frozen.image, cover.ox, cover.oy, frame.w * cover.scale, frame.h * cover.scale);
   } else if (frozen) {
     ctx.fillStyle = '#1d3d63';
     ctx.fillRect(0, 0, dw, dh);
   }
-
-  const screenQ = frozen?.screenQ ?? orientation.screenQ();
-  updateLockUi();
-
-  if (!screenQ || !place) {
-    ui.heading.textContent = !place ? 'Waiting for location…' : 'Waiting for orientation…';
-    return;
-  }
-  ensurePaths();
-  const q = correctedQ(screenQ, lock.correction);
-  const view: View = { q, frame, fov: cameraFov, cover, dw, dh };
-  lastView = view;
-
-  const status = lockStatus();
-  if (ui.heading.textContent !== status) ui.heading.textContent = status;
 
   drawCompass(ctx, view);
   const layers: PathLayer[] = [];
@@ -1029,13 +615,12 @@ function frameLoop(): void {
     layers.push({ pts, style });
   };
   const mainDay = dayOf(selected);
-  const today = sameDay(mainDay, dayOf(new Date()));
-  let mainName = today ? 'Today' : fmtDay(mainDay);
+  let mainName = sameDay(mainDay, today) ? 'Today' : fmtDay(mainDay);
   const legend: LegendItem[] = [];
   if (paths) {
     // Within a few days of a solstice the paths coincide: draw one line and say so in the legend.
     const near = (d: Day) => Math.abs(new Date(d.y, d.m, d.d).getTime() - new Date(mainDay.y, mainDay.m, mainDay.d).getTime()) <= 3 * 86400000;
-    const solstice = { width: 1.5, dash: [7, 6], hours: true, riseSet: true, hourPriority: 30 };
+    const solstice = { width: 1.5, dash: [7, 6], hourPriority: 30 };
     if (near(paths.juneDay)) mainName += ` ≈ Jun ${paths.juneDay.d} solstice`;
     else {
       addPath(paths.june, { ...solstice, color: COLORS.june });
@@ -1047,45 +632,23 @@ function frameLoop(): void {
       legend.push({ color: COLORS.december, dashed: true, text: `Dec ${paths.decDay.d}` });
     }
   }
-  if (measuring) {
-    const va = Number(ui.sliderA.value);
-    const a = measurePath(va, pick.a);
-    if (a) {
-      addPath(a, { color: COLORS.a, width: 2.5, hours: true, riseSet: true, hourPriority: 40 });
-      legend.push({ color: COLORS.a, text: `A · ${legendDates(va)}` });
-    }
-    if (useB) {
-      const vb = Number(ui.sliderB.value);
-      const b = measurePath(vb, pick.b);
-      if (b) {
-        addPath(b, { color: COLORS.b, width: 2.5, hours: true, riseSet: true, hourPriority: 40 });
-        legend.push({ color: COLORS.b, text: `B · ${legendDates(vb)}` });
-      }
-    }
+  for (const m of measured) {
+    if (!m.path) continue;
+    addPath(m.path, { color: m.color, width: 2.5, hourPriority: 40 });
+    legend.push({ color: m.color, text: m.legend });
   }
   if (paths) {
-    addPath(paths.main, { color: COLORS.main, width: 3, hours: true, riseSet: true });
+    addPath(paths.main, { color: COLORS.main, width: 3 });
     legend.unshift({ color: COLORS.main, text: mainName });
   }
   renderLegend(legend);
-  const [sunAz, sunAlt] = sunAzAlt(place, selected);
-  drawSun(ctx, view, sunAz, sunAlt);
-  // While the lock is on and sees the sun, a ring marks where it is.
-  if (lock.on && seenSun && !frozen && performance.now() - seenSun.t < 500) {
-    drawSeenSun(ctx, view, rotate(correctedQ(seenSun.screenQ, lock.correction), seenSun.ray));
-  }
-  labelLayout.update(ctx, view, layers, { az: sunAz, alt: sunAlt });
-  labelLayout.draw(ctx, view, panelBoxes());
-}
-
-function sunAzAlt(p: Fix, t: Date): [number, number] {
-  const s = sunAt(p, t);
-  return [s.az, s.alt];
+  drawSun(ctx, view, sun.az, sun.alt);
+  if (ring) drawSeenSun(ctx, view, rotate(correctedQ(ring.screenQ, lock.correction), ring.ray));
+  labelLayout.update(ctx, view, layers, sun);
+  labelLayout.draw(ctx, view, panels);
 }
 
 // ---------- Legend ----------
-
-const COLORS = { main: '#ffd23f', june: '#ff9d5c', december: '#8fd0ff', a: '#ff6ad5', b: '#5fffe0' };
 
 interface LegendItem {
   color: string;
@@ -1114,11 +677,11 @@ function renderLegend(items: LegendItem[]): void {
 // ---------- Init ----------
 
 syncDateInputs();
-setupSliders();
+measure.resetSliders();
 updateFovUi();
-enableLineDrag(canvas); // first, so a touch on a line isn't also a pan or a look-around
+measure.enableDrag(canvas); // first, so a touch on a line isn't also a pan or a look-around
 orientation.enableDrag(canvas);
-enableZoom(canvas);
+zoom.enable(canvas, () => !!frozen);
 if (place) onPlaceChanged();
 requestAnimationFrame(frameLoop);
 autoStart();

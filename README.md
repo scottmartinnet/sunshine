@@ -81,6 +81,7 @@ npm install
 npm run dev      # http://localhost:5173 — phones need HTTPS: use a tunnel or local certificate
 npm test
 npm run build
+npm run check    # runs the build in headless Chrome with a simulated sun, and takes screenshots
 ```
 
 Without motion sensors (e.g. on a laptop) you can drag the view to look around.

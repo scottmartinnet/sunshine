@@ -20,7 +20,7 @@ describe('labels', () => {
   const { june, december } = solstices(2026);
   const path = (day: { y: number; m: number; d: number }, color: string, hourPriority: number): PathLayer => ({
     pts: sunPath(place, day),
-    style: { color, width: 3, hours: true, riseSet: true, hourPriority },
+    style: { color, width: 3, hourPriority },
   });
   const layers = [path({ y: 2026, m: 3, d: 20 }, 'main', 50), path(dayOf(june), 'june', 30), path(dayOf(december), 'december', 30)];
   const frame = { w: 1080, h: 1920 };
