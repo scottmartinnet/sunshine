@@ -976,6 +976,7 @@ window.addEventListener('resize', resize);
 resize();
 
 let lastMinute = -1;
+const labelSpots = new Map<string, number>(); // where labels sat in the last frame, so they stay put
 function frameLoop(): void {
   requestAnimationFrame(frameLoop);
   const dw = window.innerWidth;
@@ -1021,7 +1022,7 @@ function frameLoop(): void {
   const status = lockStatus();
   if (ui.heading.textContent !== status) ui.heading.textContent = status;
 
-  const labels = new Labels();
+  const labels = new Labels(labelSpots);
   for (const r of panelBoxes()) labels.reserve(r);
 
   drawCompass(ctx, view, labels);

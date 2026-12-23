@@ -94,6 +94,11 @@ interface LabelReq {
   priority: number;
   /** Candidate centre positions, best first. */
   at: [number, number][];
+  /**
+   * Names a label that keeps its spot from frame to frame: it changes only when something
+   * covers that spot by more than a few pixels, and may run off the screen edge rather than move.
+   */
+  key?: string;
 }
 
 /**
@@ -105,6 +110,9 @@ export class Labels {
   private reqs: LabelReq[] = [];
   private reserved: Box[] = [];
 
+  /** `spots`: which candidate each keyed label used last; pass the same map every frame. */
+  constructor(private spots = new Map<string, number>()) {}
+
   reserve(b: Box): void {
     this.reserved.push(b);
   }
@@ -115,6 +123,8 @@ export class Labels {
 
   draw(ctx: CanvasRenderingContext2D, v: View): void {
     const placed: Box[] = [...this.reserved];
+    const keys = new Set(this.reqs.map((r) => r.key));
+    for (const k of this.spots.keys()) if (!keys.has(k)) this.spots.delete(k);
     const order = this.reqs.slice().sort((a, b) => b.priority - a.priority);
     ctx.save();
     ctx.textAlign = 'center';
@@ -130,10 +140,13 @@ export class Labels {
       const boxAt = ([x, y]: [number, number]): Box => ({ x0: x - w / 2, y0: y - h / 2, x1: x + w / 2, y1: y + h / 2 });
       const onScreen = (b: Box) => b.x0 >= 4 && b.y0 >= 4 && b.x1 <= v.dw - 4 && b.y1 <= v.dh - 4;
       let spot: Box | null = null;
-      for (const p of r.at) {
-        const b = boxAt(p);
-        if (onScreen(b) && !placed.some((o) => overlaps(b, o))) {
+      const kept = r.key === undefined ? undefined : this.spots.get(r.key);
+      const tries = kept === undefined ? r.at.keys() : [kept, ...r.at.keys()];
+      for (const i of tries) {
+        const b = boxAt(r.at[i]);
+        if ((r.key !== undefined || onScreen(b)) && !placed.some((o) => overlaps(b, o, i === kept ? 6 : 0))) {
           spot = b;
+          if (r.key !== undefined) this.spots.set(r.key, i);
           break;
         }
       }
@@ -164,8 +177,9 @@ export class Labels {
   }
 }
 
-function overlaps(a: Box, b: Box): boolean {
-  return a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+/** Whether two boxes overlap by more than `slack` pixels both ways. */
+function overlaps(a: Box, b: Box, slack = 0): boolean {
+  return a.x0 + slack < b.x1 && a.x1 - slack > b.x0 && a.y0 + slack < b.y1 && a.y1 - slack > b.y0;
 }
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
@@ -246,6 +260,7 @@ export function drawPath(ctx: CanvasRenderingContext2D, v: View, pts: PathPoint[
         weight: 700,
         color: s.color,
         pill: true,
+        key: `${s.color} ${c.rising ? 'rise' : 'set'}`,
         // Above every hour number (they can be read off the line), below the sun's own label.
         priority: 80 + (s.hourPriority ?? 50) / 10,
         at: [
@@ -270,7 +285,8 @@ export function drawPath(ctx: CanvasRenderingContext2D, v: View, pts: PathPoint[
         if (p.hour === null || (p.alt >= H) !== up) continue;
         if (p.t.getHours() === 0 && p.t.getDate() !== pts[0].t.getDate()) continue; // the closing midnight
         const q = displayPoint(v, dirFromAzAlt(p.az, p.alt));
-        if (!q || q[0] < -20 || q[0] > v.dw + 20 || q[1] < -20 || q[1] > v.dh + 20) continue;
+        // Well past the edges, so a time label coming into view already keeps clear of this dot.
+        if (!q || q[0] < -80 || q[0] > v.dw + 80 || q[1] < -80 || q[1] > v.dh + 80) continue;
         ctx.moveTo(q[0] + r, q[1]);
         ctx.arc(q[0], q[1], r, 0, Math.PI * 2);
         labels.add({
