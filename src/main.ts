@@ -19,7 +19,7 @@ import {
 import { Camera } from './camera';
 import { Cover, Frame, correctedQ, coverFit, focalPx, project, unproject } from './camera-model';
 import { DEG, Quat, Vec3, azAltFromDir, dirFromAzAlt, rotate } from './quat';
-import { Labels, View, displayPoint, drawCompass, drawPath, drawSeenSun, drawSun } from './render';
+import { LabelLayout, PathLayer, PathStyle, View, displayPoint, drawCompass, drawPath, drawSeenSun, drawSun } from './render';
 import { Fix, Orientation, savePlace, savedPlace, watchLocation } from './sensors';
 import { SunLock, findBrightest, luminance } from './sunlock';
 import { FovFromMotion, toGray } from './fovmotion';
@@ -696,7 +696,7 @@ setInterval(() => {
   fovMotion.tick(performance.now(), orientation.relativeScreenQ(), orientation.relativeSpeed(), grabGray);
 }, 100);
 
-// ---------- Panel boxes (labels stay clear of them) ----------
+// ---------- Panel boxes (labels slide under them) ----------
 
 // Measured only when the panels change size, not every frame: reading layout each frame is costly.
 let panelBoxCache: { x0: number; y0: number; x1: number; y1: number }[] | null = null;
@@ -710,7 +710,7 @@ function panelBoxes(): { x0: number; y0: number; x1: number; y1: number }[] {
     panelBoxCache = [];
     for (const el of panelEls) {
       const r = el.getBoundingClientRect();
-      if (r.width) panelBoxCache.push({ x0: r.left - 4, y0: r.top - 4, x1: r.right + 4, y1: r.bottom + 4 });
+      if (r.width) panelBoxCache.push({ x0: r.left, y0: r.top, x1: r.right, y1: r.bottom });
     }
   }
   return panelBoxCache;
@@ -976,7 +976,7 @@ window.addEventListener('resize', resize);
 resize();
 
 let lastMinute = -1;
-const labelSpots = new Map<string, number>(); // where labels sat in the last frame, so they stay put
+const labelLayout = new LabelLayout();
 function frameLoop(): void {
   requestAnimationFrame(frameLoop);
   const dw = window.innerWidth;
@@ -1022,10 +1022,12 @@ function frameLoop(): void {
   const status = lockStatus();
   if (ui.heading.textContent !== status) ui.heading.textContent = status;
 
-  const labels = new Labels(labelSpots);
-  for (const r of panelBoxes()) labels.reserve(r);
-
-  drawCompass(ctx, view, labels);
+  drawCompass(ctx, view);
+  const layers: PathLayer[] = [];
+  const addPath = (pts: PathPoint[], style: PathStyle) => {
+    drawPath(ctx, view, pts, style);
+    layers.push({ pts, style });
+  };
   const mainDay = dayOf(selected);
   const today = sameDay(mainDay, dayOf(new Date()));
   let mainName = today ? 'Today' : fmtDay(mainDay);
@@ -1036,12 +1038,12 @@ function frameLoop(): void {
     const solstice = { width: 1.5, dash: [7, 6], hours: true, riseSet: true, hourPriority: 30 };
     if (near(paths.juneDay)) mainName += ` ≈ Jun ${paths.juneDay.d} solstice`;
     else {
-      drawPath(ctx, view, paths.june, { ...solstice, color: COLORS.june }, labels);
+      addPath(paths.june, { ...solstice, color: COLORS.june });
       legend.push({ color: COLORS.june, dashed: true, text: `Jun ${paths.juneDay.d}` });
     }
     if (near(paths.decDay)) mainName += ` ≈ Dec ${paths.decDay.d} solstice`;
     else {
-      drawPath(ctx, view, paths.december, { ...solstice, color: COLORS.december }, labels);
+      addPath(paths.december, { ...solstice, color: COLORS.december });
       legend.push({ color: COLORS.december, dashed: true, text: `Dec ${paths.decDay.d}` });
     }
   }
@@ -1049,29 +1051,31 @@ function frameLoop(): void {
     const va = Number(ui.sliderA.value);
     const a = measurePath(va, pick.a);
     if (a) {
-      drawPath(ctx, view, a, { color: COLORS.a, width: 2.5, hours: true, riseSet: true, hourPriority: 40 }, labels);
+      addPath(a, { color: COLORS.a, width: 2.5, hours: true, riseSet: true, hourPriority: 40 });
       legend.push({ color: COLORS.a, text: `A · ${legendDates(va)}` });
     }
     if (useB) {
       const vb = Number(ui.sliderB.value);
       const b = measurePath(vb, pick.b);
       if (b) {
-        drawPath(ctx, view, b, { color: COLORS.b, width: 2.5, hours: true, riseSet: true, hourPriority: 40 }, labels);
+        addPath(b, { color: COLORS.b, width: 2.5, hours: true, riseSet: true, hourPriority: 40 });
         legend.push({ color: COLORS.b, text: `B · ${legendDates(vb)}` });
       }
     }
   }
   if (paths) {
-    drawPath(ctx, view, paths.main, { color: COLORS.main, width: 3, hours: true, riseSet: true }, labels);
+    addPath(paths.main, { color: COLORS.main, width: 3, hours: true, riseSet: true });
     legend.unshift({ color: COLORS.main, text: mainName });
   }
   renderLegend(legend);
-  drawSun(ctx, view, ...sunAzAlt(place, selected), labels);
+  const [sunAz, sunAlt] = sunAzAlt(place, selected);
+  drawSun(ctx, view, sunAz, sunAlt);
   // While the lock is on and sees the sun, a ring marks where it is.
   if (lock.on && seenSun && !frozen && performance.now() - seenSun.t < 500) {
     drawSeenSun(ctx, view, rotate(correctedQ(seenSun.screenQ, lock.correction), seenSun.ray));
   }
-  labels.draw(ctx, view);
+  labelLayout.update(ctx, view, layers, { az: sunAz, alt: sunAlt });
+  labelLayout.draw(ctx, view, panelBoxes());
 }
 
 function sunAzAlt(p: Fix, t: Date): [number, number] {
