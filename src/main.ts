@@ -1,13 +1,14 @@
 import { version } from '../package.json';
 import { fillIcons } from './md';
-import { Day, PathPoint, dayOf, fmtDay, placeKey, sameDay, solstices, sunPath, sunPosition } from './astro';
+import { Day, PathPoint, dayOf, placeKey, solstices, sunPath, sunPosition } from './astro';
 import { Camera, FrameReader } from './camera';
 import { Frame, correctedQ, coverFit, focalPx, project, unproject } from './camera-model';
 import { cameraInfo, saveDiag } from './diag';
 import { $, Slider } from './dom';
 import { FovFromMotion, toGray } from './fovmotion';
+import { Info, SOLSTICE, Track } from './info';
 import { Measure } from './measure';
-import { DEG, Quat, Vec3, dirFromAzAlt, rotate } from './quat';
+import { DEG, Quat, Vec3, dirFromAzAlt } from './quat';
 import { Box, COLORS, LabelLayout, PathLayer, PathStyle, View, drawCompass, drawPath, drawSeenSun, drawSun } from './render';
 import { Fix, Orientation, savePlace, savedPlace, watchLocation } from './sensors';
 import { SunLock, findBrightest, luminance } from './sunlock';
@@ -24,9 +25,6 @@ const ui = {
   lock: $<HTMLButtonElement>('lock'),
   offset: $('offset'),
   offsetReset: $<HTMLButtonElement>('offsetReset'),
-  date: $<HTMLInputElement>('date'),
-  time: $<HTMLInputElement>('time'),
-  now: $<HTMLButtonElement>('now'),
   freezeBtn: $<HTMLButtonElement>('freezeBtn'),
   settingsBtn: $<HTMLButtonElement>('settingsBtn'),
   settings: $('settings'),
@@ -72,8 +70,7 @@ let cameraFov = fovSetting.fov; // degrees, across the video's long side
 const fovMotion = new FovFromMotion();
 
 let place: Fix | null = savedPlace();
-let live = true; // date/time follow the clock
-let selected = new Date();
+let time = new Date(); // of the view: the current time, updated every frame
 let frozen: { image: HTMLCanvasElement; screenQ: Quat; frame: Frame; diag: object } | null = null;
 let fovSource: FovSource = fovSetting.source;
 
@@ -86,18 +83,17 @@ interface PathSet {
   decDay: Day;
 }
 let paths: PathSet | null = null;
+let tracks: Track[] = []; // the paths last drawn, for the Sun data table
 let lastView: View | null = null; // the view last drawn, for hit-testing touches
 const zoom = new Zoom(); // of the frozen view
 const measure = new Measure({
   place: () => place,
-  selected: () => selected,
+  now: () => time,
   view: () => lastView,
   mainPath: () => paths?.main ?? null,
 });
 
 // ---------- Helpers ----------
-
-const pad = (n: number) => String(n).padStart(2, '0');
 
 let toastTimer = 0;
 function toast(msg: string, ms = 4000): void {
@@ -109,7 +105,7 @@ function toast(msg: string, ms = 4000): void {
 
 function ensurePaths(): void {
   if (!place) return;
-  const day = dayOf(selected);
+  const day = dayOf(time);
   const key = `${placeKey(place)}|${day.y}-${day.m}-${day.d}`;
   if (paths?.key === key) return;
   const s = solstices(day.y);
@@ -119,12 +115,6 @@ function ensurePaths(): void {
 }
 
 // ---------- UI updates ----------
-
-function syncDateInputs(): void {
-  ui.date.value = `${selected.getFullYear()}-${pad(selected.getMonth() + 1)}-${pad(selected.getDate())}`;
-  ui.time.value = `${pad(selected.getHours())}:${pad(selected.getMinutes())}`;
-  ui.now.classList.toggle('on', live);
-}
 
 function updateFovUi(): void {
   ui.fov.value = Math.round(cameraFov * 2) / 2;
@@ -257,36 +247,6 @@ function onPlaceChanged(): void {
 
 // ---------- Controls ----------
 
-ui.date.addEventListener('change', () => {
-  const [y, m, d] = ui.date.value.split('-').map(Number);
-  if (!y) return;
-  live = false;
-  selected = new Date(y, m - 1, d, selected.getHours(), selected.getMinutes());
-  afterDateChange();
-});
-ui.time.addEventListener('change', () => {
-  const [h, min] = ui.time.value.split(':').map(Number);
-  if (Number.isNaN(h)) return;
-  live = false;
-  selected = new Date(selected.getFullYear(), selected.getMonth(), selected.getDate(), h, min);
-  afterDateChange();
-});
-ui.now.addEventListener('click', () => {
-  live = true;
-  selected = new Date();
-  afterDateChange();
-});
-
-let lastYear = selected.getFullYear();
-function afterDateChange(): void {
-  syncDateInputs();
-  ensurePaths();
-  if (selected.getFullYear() !== lastYear) {
-    lastYear = selected.getFullYear();
-    measure.resetSliders();
-  }
-}
-
 ui.freezeBtn.addEventListener('click', () => {
   if (frozen) {
     frozen = null;
@@ -304,10 +264,29 @@ ui.freezeBtn.addEventListener('click', () => {
   }
   orientation.dragPaused = !!frozen;
   ui.freezeBtn.classList.toggle('on', !!frozen);
-  ui.freezeBtn.lastChild!.textContent = frozen ? 'Frozen' : 'Freeze'; // the text after the icon
+  labelFreeze();
 });
+function labelFreeze(): void {
+  const text = frozen ? 'Unfreeze the view' : 'Freeze the view';
+  ui.freezeBtn.setAttribute('aria-label', text);
+  ui.freezeBtn.title = text;
+  ui.freezeBtn.querySelector<HTMLElement>('md-icon')!.dataset.icon = frozen ? 'play' : 'pause';
+  fillIcons(ui.freezeBtn);
+}
+labelFreeze();
+
+const about = $('about');
+const info = new Info(() => place, () => tracks);
+$('infoBtn').addEventListener('click', () => {
+  ui.settings.hidden = true;
+  about.hidden = true;
+  info.open();
+});
+$('closeInfo').addEventListener('click', () => info.close());
 
 ui.settingsBtn.addEventListener('click', () => {
+  info.close();
+  about.hidden = true;
   ui.settings.hidden = false;
   updateFovUi();
   ui.diag.textContent = `Orientation: ${orientation.kind} · declination ${orientation.declinationDeg.toFixed(1)}° · ${camera.frame() ? `video ${camera.frame()!.w}×${camera.frame()!.h}` : 'no camera'}`;
@@ -322,7 +301,6 @@ debugToggle.addEventListener('change', () => {
   localStorage.setItem(DEBUG_KEY, debugToggle.selected ? '1' : '0');
 });
 ui.closeSettings.addEventListener('click', () => (ui.settings.hidden = true));
-const about = $('about');
 $('version').textContent = version;
 $('aboutBtn').addEventListener('click', () => {
   ui.settings.hidden = true;
@@ -350,7 +328,6 @@ ui.toast.addEventListener('click', () => (ui.toast.hidden = true));
 
 ui.lock.addEventListener('click', () => {
   lock.setOn(!lock.on);
-  seenSun = null;
   detectTick();
 });
 ui.offsetReset.addEventListener('click', () => lock.reset());
@@ -364,15 +341,17 @@ function fmtOffset(deg: number): string {
 let lockUiKey = '';
 function updateLockUi(): void {
   const offset = lock.on || lock.corrected ? fmtOffset(lock.offsetDeg) : '';
-  const key = `${lock.on} ${lock.corrected} ${offset}`;
+  const canLock = camera.active;
+  const key = `${canLock} ${lock.on} ${lock.corrected} ${offset}`;
   if (key === lockUiKey) return;
   lockUiKey = key;
-  ui.lock.classList.toggle('is-on', lock.on);
+  ui.lock.hidden = !canLock; // nothing to see the sun with
+  ui.lock.classList.toggle('on', lock.on);
   const text = lock.on ? 'Sun lock is on: tap to turn off and keep the offset' : 'Sun lock is off: tap to align the compass to the sun';
   ui.lock.setAttribute('aria-label', text);
   ui.lock.title = text;
   ui.offset.textContent = offset;
-  ui.offsetReset.hidden = lock.on || !lock.corrected;
+  ui.offsetReset.hidden = (lock.on && canLock) || !lock.corrected;
 }
 
 /** Why the lock has nothing to follow, or '' while it is off or sees the sun. */
@@ -413,8 +392,15 @@ function detectTick(): void {
   lum = luminance(small.rgba, lum);
 
   const perDeg = focalPx({ w, h }, cameraFov) * DEG; // pixels per degree at the centre
-  const blob = findBrightest(lum, w, h, 6 * perDeg, perDeg, (x, y) =>
-    lock.plausible(screenQ, cameraRay(x / k, y / k, frame), sunDir),
+  const predicted = project(lock.fittedQ(screenQ), sunDir, frame, cameraFov);
+  const blob = findBrightest(
+    lum,
+    w,
+    h,
+    6 * perDeg,
+    perDeg,
+    (x, y) => lock.plausible(screenQ, cameraRay(x / k, y / k, frame), sunDir),
+    lock.tracking() && predicted ? [predicted[0] * k, predicted[1] * k] : null,
   );
   logDetection({
     sunAz: sun.az,
@@ -422,18 +408,13 @@ function detectTick(): void {
     tracking: lock.tracking(),
     speed: orientation.angularSpeed(),
     frame,
-    predicted: project(correctedQ(screenQ, lock.correction), sunDir, frame, cameraFov),
+    predicted,
     blob: blob && { ...blob, x: blob.x / k, y: blob.y / k, radius: blob.radius / k },
   });
   if (!blob) return;
 
-  // The sighting is a camera ray tied to that moment's raw orientation, so it can be
-  // redrawn each frame under the current correction.
-  const ray = cameraRay(blob.x / k, blob.y / k, frame);
-  lock.add(screenQ, sunDir, ray);
-  seenSun = { t: performance.now(), screenQ, ray };
+  lock.add(screenQ, sunDir, cameraRay(blob.x / k, blob.y / k, frame), performance.now(), orientation.angularSpeed());
 }
-let seenSun: { t: number; screenQ: Quat; ray: Vec3 } | null = null;
 
 // The last few detection attempts, for diagnostics (positions in video-frame pixels).
 const detections: object[] = [];
@@ -500,8 +481,6 @@ function collectDiag(screenQ: Quat, frame: Frame): object {
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     perfNow: now,
     place,
-    selected: selected.toISOString(),
-    live,
     sun,
     sunPredictedPx: sun ? project(q, dirFromAzAlt(sun.az, sun.alt), frame, cameraFov) : null,
     frame,
@@ -552,27 +531,24 @@ function resize(): void {
 window.addEventListener('resize', resize);
 resize();
 
-let lastMinute = -1;
+let sliderYear = time.getFullYear();
 const labelLayout = new LabelLayout();
 function frameLoop(): void {
   requestAnimationFrame(frameLoop);
   const dw = window.innerWidth;
   const dh = window.innerHeight;
 
-  if (live) {
-    const now = new Date();
-    if (now.getMinutes() !== lastMinute) {
-      lastMinute = now.getMinutes();
-      const dayChanged = !sameDay(dayOf(now), dayOf(selected));
-      selected = now;
-      syncDateInputs();
-      if (dayChanged) afterDateChange();
-    } else {
-      selected = now;
-    }
+  time = new Date();
+  if (time.getFullYear() !== sliderYear) {
+    sliderYear = time.getFullYear();
+    measure.resetSliders();
   }
 
+  if (!frozen) lock.step();
   updateLockUi();
+  // Without motion sensors the view stays put anyway: nothing to freeze.
+  const canFreeze = orientation.sensing;
+  if (ui.freezeBtn.hidden === canFreeze) ui.freezeBtn.hidden = !canFreeze;
   const screenQ = frozen?.screenQ ?? orientation.screenQ();
   if (!screenQ || !place) {
     ui.heading.textContent = !place ? 'Waiting for location…' : 'Waiting for orientation…';
@@ -587,14 +563,14 @@ function frameLoop(): void {
   const q = correctedQ(screenQ, lock.correction);
   const view: View = { q, frame, fov: cameraFov, cover, dw, dh };
   lastView = view;
-  const today = dayOf(new Date());
-  const sun = sunAt(place, selected);
+  const today = dayOf(time);
+  const sun = sunAt(place, time);
   // While the lock is on and sees the sun, a ring marks where it is.
-  const ring = lock.on && !frozen && seenSun && performance.now() - seenSun.t < 500 ? seenSun : null;
+  const ring = frozen ? null : lock.seen();
   const measured = measure.shown();
   const panels = panelBoxes();
 
-  const drawn = [...q, frame.w, frame.h, cameraFov, cover.scale, cover.ox, cover.oy, dw, dh, today.d, sun, paths, ring, frozen, panels, ...measured];
+  const drawn = [...q, frame.w, frame.h, cameraFov, cover.scale, cover.ox, cover.oy, dw, dh, today.d, sun, paths, ...(ring ?? []), frozen, panels, ...measured];
   if (drawn.length === lastDrawn.length && drawn.every((x, i) => x === lastDrawn[i])) return;
   lastDrawn = drawn;
 
@@ -610,40 +586,44 @@ function frameLoop(): void {
 
   drawCompass(ctx, view);
   const layers: PathLayer[] = [];
+  tracks = [];
   const addPath = (pts: PathPoint[], style: PathStyle) => {
     drawPath(ctx, view, pts, style);
     layers.push({ pts, style });
   };
-  const mainDay = dayOf(selected);
-  let mainName = sameDay(mainDay, today) ? 'Today' : fmtDay(mainDay);
+  let mainName = 'Today';
   const legend: LegendItem[] = [];
   if (paths) {
     // Within a few days of a solstice the paths coincide: draw one line and say so in the legend.
-    const near = (d: Day) => Math.abs(new Date(d.y, d.m, d.d).getTime() - new Date(mainDay.y, mainDay.m, mainDay.d).getTime()) <= 3 * 86400000;
+    const near = (d: Day) => Math.abs(new Date(d.y, d.m, d.d).getTime() - new Date(today.y, today.m, today.d).getTime()) <= 3 * 86400000;
     const solstice = { width: 1.5, dash: [7, 6], hourPriority: 30 };
     if (near(paths.juneDay)) mainName += ` ≈ Jun ${paths.juneDay.d} solstice`;
     else {
       addPath(paths.june, { ...solstice, color: COLORS.june });
+      tracks.push({ name: SOLSTICE, color: COLORS.june, day: paths.juneDay, path: paths.june });
       legend.push({ color: COLORS.june, dashed: true, text: `Jun ${paths.juneDay.d}` });
     }
     if (near(paths.decDay)) mainName += ` ≈ Dec ${paths.decDay.d} solstice`;
     else {
       addPath(paths.december, { ...solstice, color: COLORS.december });
+      tracks.push({ name: SOLSTICE, color: COLORS.december, day: paths.decDay, path: paths.december });
       legend.push({ color: COLORS.december, dashed: true, text: `Dec ${paths.decDay.d}` });
     }
   }
   for (const m of measured) {
-    if (!m.path) continue;
+    if (!m.path || !m.day) continue;
     addPath(m.path, { color: m.color, width: 2.5, hourPriority: 40 });
+    tracks.push({ name: m.name, color: m.color, day: m.day, path: m.path });
     legend.push({ color: m.color, text: m.legend });
   }
   if (paths) {
     addPath(paths.main, { color: COLORS.main, width: 3 });
     legend.unshift({ color: COLORS.main, text: mainName });
+    tracks.unshift({ name: 'Today', color: COLORS.main, day: today, path: paths.main });
   }
   renderLegend(legend);
   drawSun(ctx, view, sun.az, sun.alt);
-  if (ring) drawSeenSun(ctx, view, rotate(correctedQ(ring.screenQ, lock.correction), ring.ray));
+  if (ring) drawSeenSun(ctx, view, ring);
   labelLayout.update(ctx, view, layers, sun);
   labelLayout.draw(ctx, view, panels);
 }
@@ -676,7 +656,6 @@ function renderLegend(items: LegendItem[]): void {
 
 // ---------- Init ----------
 
-syncDateInputs();
 measure.resetSliders();
 updateFovUi();
 measure.enableDrag(canvas); // first, so a touch on a line isn't also a pan or a look-around

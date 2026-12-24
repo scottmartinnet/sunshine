@@ -107,10 +107,12 @@ try {
   await run(`document.getElementById('toast').hidden = true`);
   await sleep(300);
   check('camera running', await run(`sunshine.camera.active`));
+  check('sun lock is offered', !(await run(`document.getElementById('lock').hidden`)));
   await shot('1-start');
+  check('the view is reachable beside the toolbar', (await run(`document.elementFromPoint(20, 770).id`)) === 'overlay');
 
   await click('lock');
-  await sleep(1200);
+  await sleep(3000); // to take hold and glide there
   const offset = await text('offset');
   check('sun lock finds the sun', /^−[89]\.\d°$/.test(offset), offset);
   await run(`document.getElementById('toast').hidden = true`);
@@ -118,8 +120,14 @@ try {
   await click('lock');
   check('offset stays when the lock is off', (await text('offset')) === offset);
   await shot('3-lock-off');
+  const freezeHidden = () => run(`document.getElementById('freezeBtn').hidden`);
+  check('no Freeze without motion sensors', await freezeHidden());
+  await run(`window.dispatchEvent(new DeviceOrientationEvent('deviceorientationabsolute', { alpha: 180, beta: 110, gamma: 0, absolute: true })); 0`);
+  await sleep(200);
+  check('Freeze appears with them', !(await freezeHidden()));
+  await run(`sunshine.orientation.kind = 'drag'; 0`);
   await click('freezeBtn');
-  check('Freeze keeps its icon', await run(`!!document.querySelector('#freezeBtn md-icon svg') && document.getElementById('freezeBtn').textContent.includes('Frozen')`));
+  check('Freeze switches on and shows play', await run(`!!document.querySelector('#freezeBtn md-icon[data-icon=play] svg') && document.getElementById('freezeBtn').classList.contains('on')`));
   await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 200, y: 400, deltaX: 0, deltaY: -140 });
   await sleep(300);
   await shot('4-frozen-zoomed');
@@ -129,6 +137,14 @@ try {
   await click('freezeBtn');
   await click('offsetReset');
   check('reset clears the offset', (await text('offset')) === '');
+
+  await click('infoBtn');
+  const info = await text('infoTable');
+  check('Sun data shows today and June', /TodayDec 22SolsticeJun 21.*Sunrise7:39 AM124° SE.*Sunset4:18 PM.*Daylightvs. today8h 39m.*Changeper day\+2s—$/.test(info), info);
+  check('and leaves out the location', !/46\.0|Location/.test(await text('sunInfo')));
+  await shot('8-sun-data');
+  await click('closeInfo');
+  check('and closes', await run(`document.getElementById('sunInfo').hidden`));
 
   // Drag today's line upward: that starts Measure with line A under the pointer.
   await mouse('mousePressed', 200, 391);
@@ -142,6 +158,12 @@ try {
   await sleep(300);
   check('two lines give date windows', /^A–B: .*\(\d+d\)/.test(await text('window')), await text('window'));
   await shot('5-measure');
+  await click('infoBtn');
+  const all = await text('infoTable');
+  check('Sun data has A and B too', /^TodayDec 22SolsticeJun 21A\w+ \d+B\w+ \d+First/.test(all), all);
+  check('and fits the screen', await run(`(() => { const w = document.querySelector('.tablewrap'); return w.scrollWidth <= w.clientWidth; })()`));
+  await shot('9-sun-data-all');
+  await click('closeInfo');
   await look(110, 12);
   await shot('6-measure-sunrise');
   await look(235, 9);
@@ -150,9 +172,13 @@ try {
   // The phone stops the camera while the page is away; coming back restarts it.
   await run(`document.getElementById('cam').srcObject.getTracks().forEach((t) => t.stop())`);
   check('a stopped camera is noticed', !(await run(`sunshine.camera.active`)));
+  await sleep(200);
+  check('and hides sun lock', await run(`document.getElementById('lock').hidden`));
+  await shot('10-no-camera');
   await run(`document.dispatchEvent(new Event('visibilitychange'))`);
   await sleep(700);
   check('and restarted on return', (await run(`sunshine.camera.active && window.cameraStarts`)) === 2);
+  check('with sun lock back', !(await run(`document.getElementById('lock').hidden`)));
 
   check('no errors on the page', errors.length === 0, errors.join('\n'));
 } finally {

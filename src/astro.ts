@@ -156,3 +156,61 @@ export function daysWithin(table: number[], lo: number, hi: number): [number, nu
   }
   return runs;
 }
+
+/** The sun's upper edge is on the horizon when its centre is at this apparent altitude (minus its radius). */
+export const RISE_SET_ALT = -0.2666;
+
+export interface DayFacts {
+  dawn: Date | null; // civil: the sun 6° below the horizon
+  dusk: Date | null;
+  noon: Date; // when the sun crosses the meridian
+  noonAlt: number;
+  daylight: number; // ms with the sun up
+  daylightBefore: number; // the same for the day before
+}
+
+/** The times that make up one local day. */
+export function dayFacts(p: Place, day: Day): DayFacts {
+  const obs = observer(p);
+  const start = dayStart(day);
+  const end = new Date(day.y, day.m, day.d + 1);
+  const civil = (direction: number) => {
+    const t = A.SearchAltitude(A.Body.Sun, obs, direction, start, 1.1, -6)?.date;
+    return t && t < end ? t : null;
+  };
+  const noon = A.SearchHourAngle(A.Body.Sun, obs, 0, start).time.date;
+  return {
+    dawn: civil(+1),
+    dusk: civil(-1),
+    noon,
+    noonAlt: sunPosition(p, noon).alt,
+    daylight: daylight(p, day),
+    daylightBefore: daylight(p, dayOf(new Date(day.y, day.m, day.d - 1))),
+  };
+}
+
+/** Milliseconds of a local day with the sun up, to the second: days are compared with each other. */
+function daylight(p: Place, day: Day): number {
+  const up = (ms: number) => sunPosition(p, new Date(ms)).alt >= RISE_SET_ALT;
+  const pts = sunPath(p, day);
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1].t.getTime();
+    const b = pts[i].t.getTime();
+    const upA = pts[i - 1].alt >= RISE_SET_ALT;
+    const upB = pts[i].alt >= RISE_SET_ALT;
+    if (upA === upB) {
+      total += upA ? b - a : 0;
+      continue;
+    }
+    let lo = a;
+    let hi = b;
+    while (hi - lo > 100) {
+      const mid = (lo + hi) / 2;
+      if (up(mid) === upA) lo = mid;
+      else hi = mid;
+    }
+    total += upA ? lo - a : b - lo;
+  }
+  return total;
+}

@@ -105,6 +105,11 @@ export class Orientation {
     window.addEventListener('deviceorientation', onRel);
   }
 
+  /** The phone's motion sensors are turning the view (rather than dragging). */
+  get sensing(): boolean {
+    return this.kind === 'absolute' || this.kind === 'ios-compass';
+  }
+
   /** Set while the view is frozen, so dragging zooms the picture instead of turning the view. */
   dragPaused = false;
 

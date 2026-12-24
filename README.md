@@ -1,7 +1,7 @@
 # sunshine
 
 See the sun's path through your phone's camera. sunshine draws where the sun goes
-across your sky — today, on the longest and shortest days, or on any date you pick —
+across your sky — today, on the longest and shortest days, and on dates in between —
 over the live camera view, so you can see when sunlight will reach a window, a garden
 bed or a solar panel.
 
@@ -21,9 +21,13 @@ motion and location access.
 - **A compass horizon** with true-north directions and degree marks.
 - **A legend** at the top naming each line by colour.
 
-Pick another date or time at the bottom to see that day's path instead; **Now** returns
-to the present. Hour marks use the clock time in effect on that date, daylight saving
-included.
+The buttons at the bottom are sun lock (sun), Measure (ruler), Freeze (pause/play),
+Sun data (i) and Settings (gear); one that is on turns yellow. Hour marks use the clock time in effect on
+each path's date, daylight saving included.
+
+**Sun data** shows where the sun is now, and a table of first light, sunrise, solar noon,
+sunset, last light and length of daylight for every path on the view. First and last light are civil twilight: the sun 6°
+below the horizon.
 
 ## Measuring dates
 
@@ -46,11 +50,11 @@ my face through this window?"*
 Phone compasses are often off by 10° or more, especially indoors near metal and wiring.
 Two things keep the drawing lined up with what you see:
 
-- **Sun lock.** Point the camera at the sun and tap the sun icon at the top. While it is
+- **Sun lock.** Point the camera at the sun and tap the sun icon at the bottom. While it is
   on (yellow), image analysis finds the brightest point in view and keeps the compass
   aligned to it; a white circle marks where the camera sees the sun. Tap again to turn it
-  off and keep the offset. The offset is shown in degrees next to the icon (+ is
-  clockwise); × sets it back to 0. A bright spot more than 10° above or below the sun's
+  off and keep the offset. The offset is shown in degrees at the top, by the compass icon (+ is
+  clockwise); × sets it back to 0. Without a camera the sun icon is hidden. A bright spot more than 10° above or below the sun's
   true height is ignored.
 - **Camera field of view.** Browsers don't report how wide the camera sees, so sunshine
   measures it: whenever you pause, turn the phone a little (5–25°) and pause again, the
@@ -84,7 +88,8 @@ npm run build
 npm run check    # runs the build in headless Chrome with a simulated sun, and takes screenshots
 ```
 
-Without motion sensors (e.g. on a laptop) you can drag the view to look around.
+Without motion sensors (e.g. on a laptop) you can drag the view to look around, and there
+is no Freeze button.
 Pushing to `main` runs the tests and deploys to GitHub Pages.
 
 ## License

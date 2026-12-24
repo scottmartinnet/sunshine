@@ -23,10 +23,10 @@ import { COLORS, View, displayPoint } from './render';
 /** What the measurement needs from the app around it. */
 export interface MeasureHost {
   place(): Place | null;
-  selected(): Date;
+  now(): Date;
   /** The view last drawn, for hit-testing touches. */
   view(): View | null;
-  /** The selected day's path, which a drag can start from. */
+  /** Today's path, which a drag can start from. */
   mainPath(): PathPoint[] | null;
 }
 
@@ -35,7 +35,9 @@ type Chip = HTMLElement & { label: string; selected: boolean };
 /** A measurement path and the dates it matches; the same object until something changes. */
 export interface Measured {
   path: PathPoint[] | null;
+  day: Day | null; // the one of its dates that the path is for
   dates: string[];
+  name: 'A' | 'B';
   color: string;
   legend: string;
 }
@@ -92,10 +94,10 @@ export class Measure {
     this.updateUi();
   }
 
-  /** Put the sliders at the selected day (and a month later), at the start and when the year changes. */
+  /** Put the sliders at today (and a month later), at the start and when the year changes. */
   resetSliders(): void {
     const n = daysInYear(this.year);
-    const today = indexOfDay(dayOf(this.host.selected()));
+    const today = indexOfDay(dayOf(this.host.now()));
     for (const [l, i] of [[this.a, today], [this.b, Math.min(n - 1, today + 30)]] as const) {
       l.slider.max = SLIDER_MAX;
       l.slider.value = Math.round(this.sliderFor(this.decl.table[i]));
@@ -112,7 +114,7 @@ export class Measure {
   // ---------- Dates and paths ----------
 
   private get year(): number {
-    return this.host.selected().getFullYear();
+    return this.host.now().getFullYear();
   }
 
   private get decl(): { table: number[]; lo: number; hi: number } {
@@ -155,7 +157,7 @@ export class Measure {
       const dates = xs.map((x) => fmtDay(dayFromIndex(this.year, Math.round(x))));
       const legend = `${l.name} · ${dates.length === 1 ? `${dates[0]} (solstice)` : dates.join(' · ')}`;
       const x = xs[Math.min(l.pick, xs.length - 1)];
-      l.cache = { key, measured: { path: x === undefined ? null : this.pathAt(x), dates, color: l.color, legend } };
+      l.cache = { key, measured: { path: x === undefined ? null : this.pathAt(x), day: x === undefined ? null : dayFromIndex(this.year, Math.round(x)), dates, name: l.name, color: l.color, legend } };
     }
     return l.cache.measured;
   }
@@ -245,7 +247,7 @@ export class Measure {
 
   // ---------- Dragging paths on the view ----------
 
-  /** Which line a touch at (x, y) grabs, if any. The selected day's path counts as A. */
+  /** Which line a touch at (x, y) grabs, if any. Today's path counts as A. */
   private lineAt(x: number, y: number): Line | null {
     const v = this.host.view();
     if (!v || !this.host.place()) return null;
@@ -272,7 +274,7 @@ export class Measure {
     return Math.max(0, Math.min(SLIDER_MAX, this.sliderFor(declinationAt(place.lat, az, alt))));
   }
 
-  /** A and B can be dragged straight on the view; grabbing the selected day's path starts A there. */
+  /** A and B can be dragged straight on the view; grabbing today's path starts A there. */
   enableDrag(el: HTMLElement): void {
     let drag: { id: number; slider: Slider } | null = null;
     const move = (x: number, y: number) => {

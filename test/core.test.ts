@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { declinationAt, declinationTable, declinationCrossings, daysWithin, solstices, sunPath, sunPosition, indexOfDay } from '../src/astro';
+import { dayFacts, declinationAt, declinationTable, declinationCrossings, daysWithin, solstices, sunPath, sunPosition, indexOfDay } from '../src/astro';
 import { correctedQ, project, unproject, viewDir } from '../src/camera-model';
 import { DEG, Quat, Vec3, axisAngle, azAltFromDir, conj, dirFromAzAlt, fromDeviceEuler, mul, rotate } from '../src/quat';
 import { SunLock, findBrightest } from '../src/sunlock';
@@ -25,6 +25,30 @@ describe('astro', () => {
       expect(Math.abs(set.t.getTime() - stdSet.getTime())).toBeLessThan(60000);
     }
   });
+  it('gives the times and daylight of a day', () => {
+    const place = { lat: 51.4779, lon: 0, alt: 0 };
+    const obs = new Astro.Observer(place.lat, place.lon, 0);
+    const day = { y: 2026, m: 2, d: 10 };
+    const start = new Date(2026, 2, 10);
+    const f = dayFacts(place, day);
+    const rise = Astro.SearchRiseSet(Astro.Body.Sun, obs, +1, start, 1)!.date.getTime();
+    const set = Astro.SearchRiseSet(Astro.Body.Sun, obs, -1, start, 1)!.date.getTime();
+    expect(Math.abs(f.daylight - (set - rise))).toBeLessThan(60000);
+    expect(f.dawn!.getTime()).toBeLessThan(rise);
+    expect(f.dusk!.getTime()).toBeGreaterThan(set);
+    expect(Math.abs(f.noon.getTime() - Date.UTC(2026, 2, 10, 12, 10))).toBeLessThan(2 * 60000);
+    expect(sunPosition(place, f.noon).az).toBeCloseTo(180, 0);
+    // Days lengthen by almost 4 minutes in London in March.
+    expect((f.daylight - f.daylightBefore) / 60000).toBeGreaterThan(3.7);
+    expect((f.daylight - f.daylightBefore) / 60000).toBeLessThan(4.1);
+  });
+
+  it('handles days when the sun never sets or never rises', () => {
+    const tromso = { lat: 69.65, lon: 18.96, alt: 0 };
+    expect(dayFacts(tromso, { y: 2026, m: 5, d: 21 })).toMatchObject({ daylight: 86400000, dawn: null, dusk: null });
+    expect(dayFacts(tromso, { y: 2026, m: 11, d: 21 }).daylight).toBe(0);
+  });
+
   it('recovers the day\'s declination from any point on its sun path', () => {
     const place = { lat: 40, lon: -100, alt: 0 };
     const table = declinationTable(2026);
@@ -163,6 +187,11 @@ describe('sun lock', () => {
     return [raw, rotate(conj(correctedQ(raw, c)), sun)];
   }
 
+  /** Lets the shown correction finish gliding. */
+  function settle(lock: SunLock, from: number): void {
+    for (let t = from; t < from + 5000; t += 16) lock.step(t);
+  }
+
   it('recovers the compass offset, even a very large one', () => {
     for (const off of [-12, 90, 175]) {
       const lock = new SunLock();
@@ -171,6 +200,7 @@ describe('sun lock', () => {
         const [raw, ray] = sighting(200 - off + (i % 8) - 4, 28 + (i % 3), { yaw: -off * DEG, pitch: DEG });
         lock.add(raw, sun, ray, i * 100);
       }
+      settle(lock, 2000);
       expect(lock.offsetDeg).toBeCloseTo(off, 1);
       expect(lock.pitch / DEG).toBeCloseTo(1, 1);
     }
@@ -186,11 +216,14 @@ describe('sun lock', () => {
     expect(lock.corrected).toBe(false); // off: ignored
     lock.setOn(true);
     for (let t = 0; t < 3000; t += 100) see(10, t);
+    settle(lock, 3000);
     expect(lock.offsetDeg).toBeCloseTo(10, 1);
     for (let t = 3000; t < 5500; t += 100) see(14, t);
+    settle(lock, 8000);
     expect(lock.offsetDeg).toBeCloseTo(14, 1);
     lock.setOn(false);
     see(30, 5600);
+    settle(lock, 13000);
     expect(lock.offsetDeg).toBeCloseTo(14, 1);
     lock.reset();
     expect(lock.offsetDeg).toBe(0);
@@ -203,9 +236,25 @@ describe('sun lock', () => {
     const at = (az: number, alt: number) => rotate(conj(raw), dirFromAzAlt(az, alt));
     expect(lock.plausible(raw, at(170, 45), sun, 0)).toBe(false);
     expect(lock.plausible(raw, at(170, 33), sun, 0)).toBe(true);
-    lock.add(raw, sun, ray, 0);
-    expect(lock.plausible(raw, at(170, 33), sun, 100)).toBe(false);
-    expect(lock.plausible(raw, at(191, 30), sun, 100)).toBe(true);
+    for (let t = 0; t < 500; t += 100) lock.add(raw, sun, ray, t);
+    expect(lock.plausible(raw, at(170, 33), sun, 500)).toBe(false);
+    expect(lock.plausible(raw, at(191, 30), sun, 500)).toBe(true);
     expect(lock.plausible(raw, at(170, 33), sun, 2000)).toBe(true);
+  });
+
+  it('takes hold only once sightings agree, and leaves out a stray one', () => {
+    const lock = new SunLock();
+    lock.setOn(true);
+    const see = (off: number, t: number) => {
+      const [raw, ray] = sighting(200 - off, 30, { yaw: -off * DEG, pitch: 0 });
+      lock.add(raw, sun, ray, t);
+    };
+    see(40, 0);
+    for (let t = 100; t < 500; t += 100) see(10, t);
+    expect(lock.tracking(500)).toBe(false);
+    see(10, 500);
+    expect(lock.tracking(500)).toBe(true);
+    settle(lock, 500);
+    expect(lock.offsetDeg).toBeCloseTo(10, 1);
   });
 });

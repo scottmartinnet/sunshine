@@ -1,6 +1,6 @@
 import { DEG, Quat, Vec3, dirFromAzAlt, rotate, conj } from './quat';
 import { Cover, Frame, focalPx } from './camera-model';
-import { PathPoint, lerpAz } from './astro';
+import { PathPoint, RISE_SET_ALT, lerpAz } from './astro';
 
 export interface View {
   q: Quat; // corrected screen → world
@@ -290,15 +290,15 @@ export function drawPath(ctx: CanvasRenderingContext2D, v: View, pts: PathPoint[
   let run: Vec3[] = [];
   for (let i = 0; i < pts.length; i++) {
     const p = pts[i];
-    if (i > 0 && pts[i - 1].alt >= H !== p.alt >= H) {
-      const x = dirFromAzAlt(crossing(pts[i - 1], p).az, H);
+    if (i > 0 && pts[i - 1].alt >= RISE_SET_ALT !== p.alt >= RISE_SET_ALT) {
+      const x = dirFromAzAlt(crossing(pts[i - 1], p).az, RISE_SET_ALT);
       run.push(x);
-      (pts[i - 1].alt >= H ? day : night).push(run);
+      (pts[i - 1].alt >= RISE_SET_ALT ? day : night).push(run);
       run = [x];
     }
     run.push(dirFromAzAlt(p.az, p.alt));
   }
-  if (run.length > 1) (pts[pts.length - 1].alt >= H ? day : night).push(run);
+  if (run.length > 1) (pts[pts.length - 1].alt >= RISE_SET_ALT ? day : night).push(run);
 
   ctx.globalAlpha = NIGHT;
   ctx.beginPath();
@@ -311,7 +311,7 @@ export function drawPath(ctx: CanvasRenderingContext2D, v: View, pts: PathPoint[
   ctx.setLineDash([]);
 
   for (const c of horizonCrossings(pts)) {
-    const q = displayPoint(v, dirFromAzAlt(c.az, H));
+    const q = displayPoint(v, dirFromAzAlt(c.az, RISE_SET_ALT));
     if (!q || q[0] < -20 || q[0] > v.dw + 20 || q[1] < -20 || q[1] > v.dh + 20) continue;
     // A short upright tick on the horizon.
     ctx.beginPath();
@@ -324,7 +324,7 @@ export function drawPath(ctx: CanvasRenderingContext2D, v: View, pts: PathPoint[
   for (const up of [false, true]) {
     ctx.beginPath();
     for (const p of pts) {
-      if (!isHourMark(p, pts) || (p.alt >= H) !== up) continue;
+      if (!isHourMark(p, pts) || (p.alt >= RISE_SET_ALT) !== up) continue;
       const q = displayPoint(v, dirFromAzAlt(p.az, p.alt));
       if (!q || q[0] < -20 || q[0] > v.dw + 20 || q[1] < -20 || q[1] > v.dh + 20) continue;
       ctx.moveTo(q[0] + r, q[1]);
@@ -352,7 +352,7 @@ function isHourMark(p: PathPoint, pts: PathPoint[]): boolean {
 /** The labels of one path (sunrise and sunset times, hour numbers) and the marks they keep clear of. */
 function pathLabels({ pts, style: s }: PathLayer, labels: Label[], obstacles: Obstacle[]): void {
   for (const c of horizonCrossings(pts)) {
-    const dir = dirFromAzAlt(c.az, H);
+    const dir = dirFromAzAlt(c.az, RISE_SET_ALT);
     obstacles.push({ dir, box: around(3, 8) });
     labels.push({
       key: `${s.color} ${c.rising ? 'rise' : 'set'}`,
@@ -370,7 +370,7 @@ function pathLabels({ pts, style: s }: PathLayer, labels: Label[], obstacles: Ob
   const r = dotRadius(s) + 1;
   pts.forEach((p, i) => {
     if (!isHourMark(p, pts)) return;
-    const up = p.alt >= H;
+    const up = p.alt >= RISE_SET_ALT;
     const dir = dirFromAzAlt(p.az, p.alt);
     obstacles.push({ dir, box: around(r, r) });
     labels.push({
@@ -387,10 +387,6 @@ function pathLabels({ pts, style: s }: PathLayer, labels: Label[], obstacles: Ob
   });
 }
 
-// Sunrise and sunset are when the sun's upper edge meets the horizon. Path altitudes are
-// apparent (refraction already included), so that is the centre at minus its radius.
-const H = -0.2666;
-
 const timeFmt = new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 /** Local clock time to the nearest minute, 24-hour, like the hour marks. */
 function fmtTime(t: Date): string {
@@ -399,7 +395,7 @@ function fmtTime(t: Date): string {
 
 /** Where and when the path between two points crosses the horizon. */
 function crossing(a: PathPoint, b: PathPoint): { t: Date; az: number; rising: boolean } {
-  const f = (H - a.alt) / (b.alt - a.alt);
+  const f = (RISE_SET_ALT - a.alt) / (b.alt - a.alt);
   return { t: new Date(a.t.getTime() + (b.t.getTime() - a.t.getTime()) * f), az: lerpAz(a.az, b.az, f), rising: b.alt > a.alt };
 }
 
@@ -407,7 +403,7 @@ function crossing(a: PathPoint, b: PathPoint): { t: Date; az: number; rising: bo
 export function horizonCrossings(pts: PathPoint[]): { t: Date; az: number; rising: boolean }[] {
   const out = [];
   for (let i = 1; i < pts.length; i++) {
-    if (pts[i - 1].alt >= H !== pts[i].alt >= H) out.push(crossing(pts[i - 1], pts[i]));
+    if (pts[i - 1].alt >= RISE_SET_ALT !== pts[i].alt >= RISE_SET_ALT) out.push(crossing(pts[i - 1], pts[i]));
   }
   return out;
 }
@@ -454,7 +450,7 @@ export function drawSun(ctx: CanvasRenderingContext2D, v: View, az: number, alt:
   const d = dirFromAzAlt(az, alt);
   const p = displayPoint(v, d);
   const color = '#ffd23f';
-  const up = alt >= H;
+  const up = alt >= RISE_SET_ALT;
   ctx.save();
   ctx.globalAlpha = up ? 1 : 0.6;
   ctx.lineCap = 'round';

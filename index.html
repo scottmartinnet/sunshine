@@ -14,20 +14,15 @@
     <video id="cam" autoplay muted playsinline></video>
     <canvas id="overlay"></canvas>
 
-    <div id="info" class="panel">
-      <div class="inforow">
-        <div class="infotext">
-          <div id="heading"></div>
-          <div id="legend"></div>
-        </div>
-        <span id="offset" class="offset" title="Compass offset"></span>
-        <md-icon-button id="offsetReset" class="offset-reset" aria-label="Reset the compass offset to 0°" hidden><md-icon data-icon="close"></md-icon></md-icon-button>
-        <md-icon-button id="lock" class="lock">
-          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-            <circle class="disc" cx="12" cy="12" r="4.5" />
-            <path d="M12 2.5v2.5M12 19v2.5M2.5 12h2.5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8" />
-          </svg>
-        </md-icon-button>
+    <div id="info">
+      <div class="panel infotext">
+        <div id="heading"></div>
+        <div id="legend"></div>
+      </div>
+      <div class="panel compass">
+        <md-icon data-icon="explore" role="img" aria-label="Compass offset" title="Compass offset"></md-icon>
+        <span id="offset"></span>
+        <md-icon-button id="offsetReset" aria-label="Reset the compass offset to 0°" title="Reset to 0°" hidden><md-icon data-icon="close"></md-icon></md-icon-button>
       </div>
     </div>
 
@@ -49,17 +44,24 @@
       </div>
 
       <div id="controls" class="panel">
-        <div class="row">
-          <input id="date" type="date" />
-          <input id="time" type="time" step="60" />
-          <md-filled-tonal-button id="now" class="toggle">Now</md-filled-tonal-button>
-        </div>
-        <div class="row">
-          <md-filled-tonal-button id="measureBtn" class="toggle"><md-icon slot="icon" data-icon="straighten"></md-icon>Measure</md-filled-tonal-button>
-          <md-filled-tonal-button id="freezeBtn" class="toggle"><md-icon slot="icon" data-icon="ac_unit"></md-icon>Freeze</md-filled-tonal-button>
-          <md-filled-tonal-icon-button id="settingsBtn" aria-label="Settings"><md-icon data-icon="settings"></md-icon></md-filled-tonal-icon-button>
-        </div>
+        <md-icon-button id="lock" class="toggle" hidden>
+          <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+            <circle class="disc" cx="12" cy="12" r="4.5" />
+            <path d="M12 2.5v2.5M12 19v2.5M2.5 12h2.5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8" />
+          </svg>
+        </md-icon-button>
+        <md-icon-button id="measureBtn" class="toggle" aria-label="Measure dates" title="Measure dates"><md-icon data-icon="straighten"></md-icon></md-icon-button>
+        <md-icon-button id="freezeBtn" class="toggle" hidden><md-icon data-icon="pause"></md-icon></md-icon-button>
+        <md-icon-button id="infoBtn" aria-label="Sun data" title="Sun data"><md-icon data-icon="info"></md-icon></md-icon-button>
+        <md-icon-button id="settingsBtn" aria-label="Settings" title="Settings"><md-icon data-icon="settings"></md-icon></md-icon-button>
       </div>
+    </div>
+
+    <div id="sunInfo" class="panel sheet" hidden>
+      <h2 id="infoDate"></h2>
+      <dl id="infoNow"></dl>
+      <div class="tablewrap"><table id="infoTable"></table></div>
+      <md-filled-tonal-button id="closeInfo">Close</md-filled-tonal-button>
     </div>
 
     <div id="settings" class="panel sheet" hidden>
@@ -88,7 +90,7 @@
       <img src="./icon.svg" alt="" width="72" height="72" />
       <h2>sunshine</h2>
       <small>Version <span id="version"></span></small>
-      <p>See the sun's path through your camera: today, the solstices, and any date you choose.</p>
+      <p>See the sun's path through your camera: today, the solstices, and the dates in between.</p>
       <p><a href="https://github.com/scottmartinnet/sunshine" target="_blank" rel="noopener">Source code on GitHub</a></p>
       <small>© 2026 Scott Martin · MIT License</small>
       <md-filled-tonal-button id="closeAbout">Close</md-filled-tonal-button>
@@ -97,7 +99,7 @@
     <div id="start">
       <div class="card">
         <h1>sunshine</h1>
-        <p>See the sun's path through your camera: today, the solstices, and any date you choose.</p>
+        <p>See the sun's path through your camera: today, the solstices, and the dates in between.</p>
         <p class="note">Asks for camera, motion and location access.</p>
         <md-filled-button id="startBtn">Start</md-filled-button>
         <div id="startMsg" class="note"></div>
