@@ -89,7 +89,8 @@ export class Info {
   private update(): void {
     const now = new Date();
     const place = this.place();
-    $('infoDate').textContent = now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+    const date = now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+    $('infoDate').textContent = `${date} · ${timeFmt.format(now)}`; // as a clock shows it: not rounded
     $('infoTable').hidden = !place;
     if (!place) {
       this.showNow([['Sun now', 'Waiting for location…']]);

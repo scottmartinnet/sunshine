@@ -80,6 +80,12 @@ try {
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description);
     return result.result.value;
   };
+  /** Whether `expression` comes true within a few seconds: a busy computer draws frames late. */
+  const until = async (expression, ms = 8000) => {
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) if (await run(expression)) return true;
+    return false;
+  };
+  const hidden = (el) => `document.getElementById('${el}').hidden`;
   const shot = async (name) => writeFileSync(join(out, `${name}.png`), Buffer.from((await send('Page.captureScreenshot')).result.data, 'base64'));
   const click = async (el) => {
     await run(`document.getElementById('${el}').click()`);
@@ -106,25 +112,29 @@ try {
   await run(`document.getElementById('start').hidden = true; sunshine.orientation.useDrag()`);
   await run(`document.getElementById('toast').hidden = true`);
   await sleep(300);
-  check('camera running', await run(`sunshine.camera.active`));
-  check('sun lock is offered', !(await run(`document.getElementById('lock').hidden`)));
+  check('camera running', await until(`sunshine.camera.active`));
+  check('sun lock is offered', await until(`!${hidden('lock')}`));
   await shot('1-start');
   check('the view is reachable beside the toolbar', (await run(`document.elementFromPoint(20, 770).id`)) === 'overlay');
 
   await click('lock');
-  await sleep(3000); // to take hold and glide there
+  // Wait for it to take hold and stop gliding: the same offset for a second.
+  for (let last = '', same = 0, i = 0; same < 10 && i < 100; i++) {
+    await sleep(100);
+    const now = await text('offset');
+    same = now === last && now !== '' && now !== '0.0°' ? same + 1 : 0;
+    last = now;
+  }
   const offset = await text('offset');
   check('sun lock finds the sun', /^−[89]\.\d°$/.test(offset), offset);
   await run(`document.getElementById('toast').hidden = true`);
   await shot('2-lock-on');
   await click('lock');
-  check('offset stays when the lock is off', (await text('offset')) === offset);
+  check('offset stays when the lock is off', (await until(`!${hidden('offsetReset')}`)) && (await text('offset')) === offset, await text('offset'));
   await shot('3-lock-off');
-  const freezeHidden = () => run(`document.getElementById('freezeBtn').hidden`);
-  check('no Freeze without motion sensors', await freezeHidden());
+  check('no Freeze without motion sensors', await run(hidden('freezeBtn')));
   await run(`window.dispatchEvent(new DeviceOrientationEvent('deviceorientationabsolute', { alpha: 180, beta: 110, gamma: 0, absolute: true })); 0`);
-  await sleep(200);
-  check('Freeze appears with them', !(await freezeHidden()));
+  check('Freeze appears with them', await until(`!${hidden('freezeBtn')}`));
   await run(`sunshine.orientation.kind = 'drag'; 0`);
   await click('freezeBtn');
   check('Freeze switches on and shows play', await run(`!!document.querySelector('#freezeBtn md-icon[data-icon=play] svg') && document.getElementById('freezeBtn').classList.contains('on')`));
@@ -136,12 +146,13 @@ try {
   check('a frozen view is not redrawn', before > 0 && (await run('redraws')) === before);
   await click('freezeBtn');
   await click('offsetReset');
-  check('reset clears the offset', (await text('offset')) === '');
+  check('reset clears the offset', await until(`document.getElementById('offset').textContent === ''`));
 
   await click('infoBtn');
   const info = await text('infoTable');
   check('Sun data shows today and June', /TodayDec 22SolsticeJun 21.*Sunrise7:39 AM124° SE.*Sunset4:18 PM.*Daylightvs. today8h 39m.*Changeper day\+2s—Sun energyof best day2\d%100%$/.test(info), info);
   check('and leaves out the location', !/46\.0|Location/.test(await text('sunInfo')));
+  check('and the date and time', (await text('infoDate')) === 'Tue, Dec 22 · 12:00 PM', await text('infoDate'));
   check('and the sun now', /^Direction180° SElevation20\.\d°Strength\d+%$/.test(await text('infoNow')), await text('infoNow'));
   await shot('8-sun-data');
   await click('closeInfo');
@@ -157,7 +168,7 @@ try {
   check('and leaves Measure alone', await run(`document.getElementById('measure').hidden`));
   await shot('11-sun-dragged');
   await click('sunTimeReset');
-  check('and × returns to now', (await text('sunTime')) === '');
+  check('and × returns to now', await until(`document.getElementById('sunTime').textContent === ''`));
 
   // Drag today's line upward: that starts Measure with line A under the pointer.
   await mouse('mousePressed', 100, 397);
@@ -185,13 +196,11 @@ try {
   // The phone stops the camera while the page is away; coming back restarts it.
   await run(`document.getElementById('cam').srcObject.getTracks().forEach((t) => t.stop())`);
   check('a stopped camera is noticed', !(await run(`sunshine.camera.active`)));
-  await sleep(200);
-  check('and hides sun lock', await run(`document.getElementById('lock').hidden`));
+  check('and hides sun lock', await until(hidden('lock')));
   await shot('10-no-camera');
   await run(`document.dispatchEvent(new Event('visibilitychange'))`);
-  await sleep(700);
-  check('and restarted on return', (await run(`sunshine.camera.active && window.cameraStarts`)) === 2);
-  check('with sun lock back', !(await run(`document.getElementById('lock').hidden`)));
+  check('and restarted on return', await until(`sunshine.camera.active && window.cameraStarts === 2`));
+  check('with sun lock back', await until(`!${hidden('lock')}`));
 
   check('no errors on the page', errors.length === 0, errors.join('\n'));
 } finally {
