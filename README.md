@@ -16,6 +16,8 @@ motion and location access.
   (24-hour clock). The part below the horizon is faded.
 - **The sun itself**, wherever it is — also at night, below the horizon. When it's off
   screen, an arrow at the edge points to it.
+- **Any time today**: drag the sun along its path, say to a roofline, to read when it gets
+  there. × beside the time at the top brings it back to now.
 - **The solstice paths** (dashed): the longest and shortest days, the outer limits of
   where the sun ever goes at your location.
 - **A compass horizon** with true-north directions and degree marks.

@@ -146,10 +146,22 @@ try {
   await click('closeInfo');
   check('and closes', await run(`document.getElementById('sunInfo').hidden`));
 
+  // Drag the sun along today's line, then bring it back.
+  await mouse('mousePressed', 203, 393);
+  await mouse('mouseMoved', 280, 330);
+  await mouse('mouseMoved', 330, 340);
+  await mouse('mouseReleased', 330, 340, 0);
+  await sleep(300);
+  check('dragging the sun picks a time', /^1[23]:\d\d$/.test(await text('sunTime')), await text('sunTime'));
+  check('and leaves Measure alone', await run(`document.getElementById('measure').hidden`));
+  await shot('11-sun-dragged');
+  await click('sunTimeReset');
+  check('and × returns to now', (await text('sunTime')) === '');
+
   // Drag today's line upward: that starts Measure with line A under the pointer.
-  await mouse('mousePressed', 200, 391);
-  await mouse('mouseMoved', 200, 300);
-  await mouse('mouseReleased', 200, 300, 0);
+  await mouse('mousePressed', 100, 397);
+  await mouse('mouseMoved', 100, 306);
+  await mouse('mouseReleased', 100, 306, 0);
   await sleep(300);
   check('dragging the line starts Measure', !(await run(`document.getElementById('measure').hidden`)));
   check('and picks another date', !/^Dec 2/.test(await text('labelA')), await text('labelA'));

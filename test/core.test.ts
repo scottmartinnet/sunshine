@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { dayFacts, declinationAt, declinationTable, declinationCrossings, daysWithin, solstices, sunPath, sunPosition, indexOfDay } from '../src/astro';
 import { correctedQ, project, unproject, viewDir } from '../src/camera-model';
 import { DEG, Quat, Vec3, axisAngle, azAltFromDir, conj, dirFromAzAlt, fromDeviceEuler, mul, rotate } from '../src/quat';
+import { timeAt } from '../src/sundrag';
 import { SunLock, findBrightest } from '../src/sunlock';
-import { horizonCrossings } from '../src/render';
+import { displayPoint, horizonCrossings } from '../src/render';
 import * as Astro from 'astronomy-engine';
 
 declare const process: { env: Record<string, string | undefined> };
@@ -135,6 +136,20 @@ describe('orientation and projection', () => {
     expect(back[0]).toBeCloseTo(d[0], 6);
     expect(back[1]).toBeCloseTo(d[1], 6);
     expect(back[2]).toBeCloseTo(d[2], 6);
+  });
+});
+
+describe('dragging the sun', () => {
+  it('reads the time at a point on or beside the path', () => {
+    const place = { lat: 40, lon: 0, alt: 0 };
+    const pts = sunPath(place, { y: 2026, m: 2, d: 1 });
+    const q = mul(axisAngle([0, 0, 1], -180 * DEG), axisAngle([1, 0, 0], 120 * DEG));
+    const v = { q, frame: { w: 1080, h: 1920 }, fov: 65, cover: { scale: 0.4, ox: 0, oy: 0 }, dw: 432, dh: 768 };
+    const t = new Date(Date.UTC(2026, 2, 1, 12, 34));
+    const s = sunPosition(place, t);
+    const [x, y] = displayPoint(v, dirFromAzAlt(s.az, s.alt))!;
+    expect(Math.abs(timeAt(v, pts, x, y)!.getTime() - t.getTime())).toBeLessThan(30000);
+    expect(Math.abs(timeAt(v, pts, x, y - 20)!.getTime() - t.getTime())).toBeLessThan(15 * 60000);
   });
 });
 

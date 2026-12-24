@@ -9,9 +9,10 @@ import { FovFromMotion, toGray } from './fovmotion';
 import { Info, SOLSTICE, Track } from './info';
 import { Measure } from './measure';
 import { DEG, Quat, Vec3, dirFromAzAlt } from './quat';
-import { Box, COLORS, LabelLayout, PathLayer, PathStyle, View, drawCompass, drawPath, drawSeenSun, drawSun } from './render';
+import { Box, COLORS, LabelLayout, PathLayer, PathStyle, View, drawCompass, drawPath, drawSeenSun, drawSun, drawSunTime, fmtTime } from './render';
 import { Fix, Orientation, savePlace, savedPlace, watchLocation } from './sensors';
 import { SunLock, findBrightest, luminance } from './sunlock';
+import { SunDrag } from './sundrag';
 import { Zoom } from './zoom';
 
 fillIcons();
@@ -92,6 +93,9 @@ const measure = new Measure({
   view: () => lastView,
   mainPath: () => paths?.main ?? null,
 });
+
+let shownSun: { az: number; alt: number } | null = null; // where the sun was last drawn
+const sunDrag = new SunDrag({ view: () => lastView, path: () => paths?.main ?? null, sun: () => shownSun });
 
 // ---------- Helpers ----------
 
@@ -331,6 +335,7 @@ ui.lock.addEventListener('click', () => {
   detectTick();
 });
 ui.offsetReset.addEventListener('click', () => lock.reset());
+$('sunTimeReset').addEventListener('click', () => sunDrag.reset());
 
 /** Degrees the compass is turned by: "+12.4°" is clockwise. */
 function fmtOffset(deg: number): string {
@@ -564,13 +569,17 @@ function frameLoop(): void {
   const view: View = { q, frame, fov: cameraFov, cover, dw, dh };
   lastView = view;
   const today = dayOf(time);
-  const sun = sunAt(place, time);
+  const picked = sunDrag.time;
+  const sun = sunAt(place, picked ?? time);
+  shownSun = sun;
+  const pickedText = picked ? fmtTime(picked) : '';
+  if ($('sunTime').textContent !== pickedText) $('sunTime').textContent = pickedText;
   // While the lock is on and sees the sun, a ring marks where it is.
   const ring = frozen ? null : lock.seen();
   const measured = measure.shown();
   const panels = panelBoxes();
 
-  const drawn = [...q, frame.w, frame.h, cameraFov, cover.scale, cover.ox, cover.oy, dw, dh, today.d, sun, paths, ...(ring ?? []), frozen, panels, ...measured];
+  const drawn = [...q, frame.w, frame.h, cameraFov, cover.scale, cover.ox, cover.oy, dw, dh, today.d, sun, picked, paths, ...(ring ?? []), frozen, panels, ...measured];
   if (drawn.length === lastDrawn.length && drawn.every((x, i) => x === lastDrawn[i])) return;
   lastDrawn = drawn;
 
@@ -626,6 +635,7 @@ function frameLoop(): void {
   if (ring) drawSeenSun(ctx, view, ring);
   labelLayout.update(ctx, view, layers, sun);
   labelLayout.draw(ctx, view, panels);
+  if (picked) drawSunTime(ctx, view, sun.az, sun.alt, picked);
 }
 
 // ---------- Legend ----------
@@ -658,7 +668,8 @@ function renderLegend(items: LegendItem[]): void {
 
 measure.resetSliders();
 updateFovUi();
-measure.enableDrag(canvas); // first, so a touch on a line isn't also a pan or a look-around
+sunDrag.enable(canvas); // before the line it lies on
+measure.enableDrag(canvas); // then, so a touch on a line isn't also a pan or a look-around
 orientation.enableDrag(canvas);
 zoom.enable(canvas, () => !!frozen);
 if (place) onPlaceChanged();

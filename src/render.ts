@@ -389,7 +389,7 @@ function pathLabels({ pts, style: s }: PathLayer, labels: Label[], obstacles: Ob
 
 const timeFmt = new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 /** Local clock time to the nearest minute, 24-hour, like the hour marks. */
-function fmtTime(t: Date): string {
+export function fmtTime(t: Date): string {
   return timeFmt.format(new Date(Math.round(t.getTime() / 60000) * 60000));
 }
 
@@ -497,6 +497,25 @@ export function drawSun(ctx: CanvasRenderingContext2D, v: View, az: number, alt:
     const half = ctx.measureText(text).width / 2 + 6;
     haloText(ctx, text, Math.max(half, Math.min(v.dw - half, x - Math.cos(ang) * 22)), y - Math.sin(ang) * 22, color);
   }
+  ctx.restore();
+}
+
+/** The time a dragged sun stands for, in a pill above it (below, near the top of the screen). */
+export function drawSunTime(ctx: CanvasRenderingContext2D, v: View, az: number, alt: number, t: Date): void {
+  const p = displayPoint(v, dirFromAzAlt(az, alt));
+  if (!p) return;
+  const text = fmtTime(t);
+  ctx.save();
+  ctx.font = `700 17px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const w = ctx.measureText(text).width + 22;
+  const y = p[1] + (p[1] > 120 ? -52 : 52); // clear of the finger
+  roundRect(ctx, p[0] - w / 2, y - 15, w, 30, 15);
+  ctx.fillStyle = COLORS.main;
+  ctx.fill();
+  ctx.fillStyle = '#241a00';
+  ctx.fillText(text, p[0], y + 0.5);
   ctx.restore();
 }
 

@@ -108,8 +108,8 @@ body {
   --md-icon-button-state-layer-height: 48px;
   --md-icon-button-state-layer-shape: 24px;
 }
-/* Two floating pills: what the lines are, and the compass offset when there is one. */
-#info > .panel {
+/* Floating pills: what the lines are, and on the right the compass offset and the time picked, if any. */
+#info .panel {
   min-height: 36px;
   border-radius: 18px;
   padding: 8px 14px;
@@ -118,9 +118,15 @@ body {
 .infotext {
   min-width: 0;
 }
-#info .compass {
+.chips {
   flex: 0 0 auto;
   margin-left: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+#info .chip {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -128,10 +134,10 @@ body {
   font-variant-numeric: tabular-nums;
   --md-icon-size: 18px;
 }
-#info .compass:has(#offset:empty) {
+#info .chip:has(> span:empty) {
   display: none;
 }
-#offsetReset {
+.chip md-icon-button {
   margin: 0 -10px 0 -2px;
   --md-icon-button-icon-size: 18px;
   --md-icon-button-state-layer-width: 36px;
