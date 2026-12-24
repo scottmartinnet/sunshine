@@ -1,4 +1,4 @@
-import { Day, DayFacts, PathPoint, dayFacts, fmtDay, placeKey, sunPosition } from './astro';
+import { Day, DayFacts, PathPoint, YearOfSun, dayFacts, dayOf, fmtDay, indexOfDay, placeKey, sunPosition, yearOfSun } from './astro';
 import { $ } from './dom';
 import { horizonCrossings } from './render';
 import type { Fix } from './sensors';
@@ -20,6 +20,15 @@ export function fmtChange(ms: number): string {
   const s = Math.round(Math.abs(ms) / 1000);
   const size = s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : fmtDuration(Math.abs(ms));
   return `${s === 0 ? '' : ms > 0 ? '+' : '−'}${size}`;
+}
+
+/** "20.6°"; below the horizon "−4.0°". */
+function fmtElevation(alt: number): string {
+  return `${alt.toFixed(1).replace('-', '−')}°`;
+}
+
+function fmtShare(x: number): string {
+  return `${Math.round(x * 100)}%`;
 }
 
 const timeFmt = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
@@ -56,6 +65,7 @@ function el(tag: string, [value, detail]: Cell): HTMLElement {
 /** The Sun data sheet: where the sun is now and the times of each path shown, kept current while open. */
 export class Info {
   private facts = new Map<string, DayFacts>();
+  private years = new Map<string, YearOfSun>();
   private timer = 0;
 
   /** `tracks`: the paths on the view, today's first. */
@@ -82,12 +92,15 @@ export class Info {
     $('infoDate').textContent = now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
     $('infoTable').hidden = !place;
     if (!place) {
-      this.showNow([['Sun now', ['Waiting for location…']]]);
+      this.showNow([['Sun now', 'Waiting for location…']]);
       return;
     }
     const sun = sunPosition(place, now);
+    const strength = this.yearFor(place, now.getFullYear()).strength(sun.alt, indexOfDay(dayOf(now)));
     this.showNow([
-      ['Sun now', [fmtAz(sun.az), `${Math.abs(sun.alt).toFixed(1)}° ${sun.alt < 0 ? 'below' : 'above'} horizon`]],
+      ['Direction', fmtAz(sun.az)],
+      ['Elevation', fmtElevation(sun.alt)],
+      ['Strength', fmtShare(strength)],
     ]);
     this.showTable(place, this.tracks());
   }
@@ -103,8 +116,26 @@ export class Info {
     return f;
   }
 
-  private showNow(rows: [label: string, value: Cell][]): void {
-    $('infoNow').replaceChildren(...rows.flatMap(([label, value]) => [el('dt', [label]), el('dd', value)]));
+  private yearFor(place: Fix, year: number): YearOfSun {
+    const key = `${place.lat.toFixed(2)}|${year}`;
+    let y = this.years.get(key);
+    if (!y) {
+      y = yearOfSun(place.lat, year);
+      this.years.clear();
+      this.years.set(key, y);
+    }
+    return y;
+  }
+
+  /** The sun at this moment: a row of figures under their names. */
+  private showNow(figures: [label: string, value: string][]): void {
+    $('infoNow').replaceChildren(
+      ...figures.map(([label, value]) => {
+        const div = document.createElement('div');
+        div.append(el('dt', [label]), el('dd', [value]));
+        return div;
+      }),
+    );
   }
 
   private showTable(place: Fix, tracks: Track[]): void {
@@ -120,11 +151,12 @@ export class Info {
     const rows: [Cell, (c: Col) => Cell][] = [
       [['First light'], (c) => time(c.f.dawn)],
       [['Sunrise'], (c) => cross(c, true)],
-      [['Solar noon', 'height'], (c) => [fmtTime12(c.f.noon), `${c.f.noonAlt.toFixed(1).replace('-', '−')}°`]],
+      [['Solar noon', 'elevation'], (c) => [fmtTime12(c.f.noon), fmtElevation(c.f.noonAlt)]],
       [['Sunset'], (c) => cross(c, false)],
       [['Last light'], (c) => time(c.f.dusk)],
       [['Daylight', 'vs. today'], (c) => [fmtDuration(c.f.daylight), c === cols[0] ? undefined : fmtChange(c.f.daylight - cols[0].f.daylight)]],
       [['Change', 'per day'], (c) => (c.name === SOLSTICE ? NONE : [fmtChange(c.f.daylight - c.f.daylightBefore)])],
+      [['Sun energy', 'of best day'], (c) => [fmtShare(this.yearFor(place, c.day.y).days[indexOfDay(c.day)])]],
     ];
     const row = (...cells: HTMLElement[]) => {
       const tr = document.createElement('tr');

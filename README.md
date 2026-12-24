@@ -27,9 +27,11 @@ The buttons at the bottom are sun lock (sun), Measure (ruler), Freeze (pause/pla
 Sun data (i) and Settings (gear); one that is on turns yellow. Hour marks use the clock time in effect on
 each path's date, daylight saving included.
 
-**Sun data** shows where the sun is now, and a table of first light, sunrise, solar noon,
+**Sun data** shows the sun's direction, elevation and strength now, and a table of first light, sunrise, solar noon,
 sunset, last light and length of daylight for every path on the view. First and last light are civil twilight: the sun 6°
-below the horizon.
+below the horizon. **Sun energy** is the sunlight each day brings to flat ground under a
+clear sky, against the best day of the year; **Strength** is the same for this moment,
+against the year's strongest noon.
 
 ## Measuring dates
 

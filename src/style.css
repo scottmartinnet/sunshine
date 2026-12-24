@@ -126,6 +126,9 @@ body {
   align-items: flex-end;
   gap: 8px;
 }
+.chips:not(:has(span:not(:empty))) {
+  display: none;
+}
 #info .chip {
   display: flex;
   align-items: center;
@@ -245,16 +248,21 @@ body {
   font-weight: 400;
 }
 #infoNow {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 6px 20px;
+  display: flex;
+  gap: 12px;
   margin: 0;
 }
+#infoNow > div {
+  flex: 1;
+}
 #infoNow dt {
+  font-size: 12px;
   opacity: 0.75;
 }
 #infoNow dd {
   margin: 0;
+  font-size: 22px;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 #sunInfo small {

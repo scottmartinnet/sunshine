@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dayFacts, declinationAt, declinationTable, declinationCrossings, daysWithin, solstices, sunPath, sunPosition, indexOfDay } from '../src/astro';
+import { dayFacts, declinationAt, declinationTable, declinationCrossings, daysWithin, solstices, sunPath, sunPosition, indexOfDay, yearOfSun } from '../src/astro';
 import { correctedQ, project, unproject, viewDir } from '../src/camera-model';
 import { DEG, Quat, Vec3, axisAngle, azAltFromDir, conj, dirFromAzAlt, fromDeviceEuler, mul, rotate } from '../src/quat';
 import { timeAt } from '../src/sundrag';
@@ -42,6 +42,22 @@ describe('astro', () => {
     // Days lengthen by almost 4 minutes in London in March.
     expect((f.daylight - f.daylightBefore) / 60000).toBeGreaterThan(3.7);
     expect((f.daylight - f.daylightBefore) / 60000).toBeLessThan(4.1);
+  });
+
+  it('compares sunlight through the year', () => {
+    const y = yearOfSun(30.27, 2026);
+    const at = (m: number, d: number) => y.days[indexOfDay({ y: 2026, m, d })];
+    expect(y.days.indexOf(1)).toBeGreaterThan(indexOfDay({ y: 2026, m: 5, d: 5 }));
+    expect(y.days.indexOf(1)).toBeLessThan(indexOfDay({ y: 2026, m: 6, d: 5 }));
+    expect(at(7, 15)).toBeGreaterThan(0.88);
+    expect(at(7, 15)).toBeLessThan(0.97);
+    expect(at(11, 21)).toBeGreaterThan(0.38);
+    expect(at(11, 21)).toBeLessThan(0.5);
+    expect(y.strength(-5, 0)).toBe(0);
+    expect(y.strength(83.2, indexOfDay({ y: 2026, m: 5, d: 21 }))).toBeGreaterThan(0.98);
+    // South of the equator the best day is in December; past the polar circle some days get nothing.
+    expect(yearOfSun(-35, 2026).days[indexOfDay({ y: 2026, m: 11, d: 21 })]).toBeGreaterThan(0.99);
+    expect(yearOfSun(75, 2026).days[0]).toBe(0);
   });
 
   it('handles days when the sun never sets or never rises', () => {

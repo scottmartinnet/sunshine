@@ -214,3 +214,43 @@ function daylight(p: Place, day: Day): number {
   }
   return total;
 }
+
+/**
+ * Sunlight on flat ground under a clear sky, W/m², for the sine of the sun's altitude
+ * (Haurwitz's model: the lower the sun, the more air its light passes through).
+ */
+function clearSky(sinAlt: number): number {
+  return sinAlt <= 0 ? 0 : 1098 * sinAlt * Math.exp(-0.057 / sinAlt);
+}
+
+/** Sunlight's strength against its yearly mean: Earth is nearest the sun in early January. */
+function nearness(dayIndex: number): number {
+  return 1 + 0.0334 * Math.cos((2 * Math.PI * (dayIndex - 3)) / 365.25);
+}
+
+/** Clear-sky sunlight on flat ground through a year, as shares (0–1) of the year's peaks. */
+export interface YearOfSun {
+  /** Each day's total energy, by day index, against the best day's. */
+  days: number[];
+  /** Strength with the sun at altitude `alt` (degrees) against the strongest noon's. */
+  strength(alt: number, dayIndex: number): number;
+}
+
+export function yearOfSun(lat: number, year: number): YearOfSun {
+  const D = Math.PI / 180;
+  const STEPS = 144; // of the half day from noon to midnight; the other half is alike
+  let peakNoon = 0;
+  const totals = declinationTable(year).map((dec, i) => {
+    const a = Math.sin(lat * D) * Math.sin(dec * D);
+    const b = Math.cos(lat * D) * Math.cos(dec * D);
+    peakNoon = Math.max(peakNoon, nearness(i) * clearSky(a + b));
+    let sum = 0;
+    for (let k = 0; k < STEPS; k++) sum += clearSky(a + b * Math.cos((Math.PI * (k + 0.5)) / STEPS));
+    return nearness(i) * sum;
+  });
+  const best = Math.max(...totals);
+  return {
+    days: totals.map((t) => t / best),
+    strength: (alt, i) => Math.min(1, (nearness(i) * clearSky(Math.sin(alt * D))) / peakNoon),
+  };
+}

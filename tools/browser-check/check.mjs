@@ -140,8 +140,9 @@ try {
 
   await click('infoBtn');
   const info = await text('infoTable');
-  check('Sun data shows today and June', /TodayDec 22SolsticeJun 21.*Sunrise7:39 AM124° SE.*Sunset4:18 PM.*Daylightvs. today8h 39m.*Changeper day\+2s—$/.test(info), info);
+  check('Sun data shows today and June', /TodayDec 22SolsticeJun 21.*Sunrise7:39 AM124° SE.*Sunset4:18 PM.*Daylightvs. today8h 39m.*Changeper day\+2s—Sun energyof best day2\d%100%$/.test(info), info);
   check('and leaves out the location', !/46\.0|Location/.test(await text('sunInfo')));
+  check('and the sun now', /^Direction180° SElevation20\.\d°Strength\d+%$/.test(await text('infoNow')), await text('infoNow'));
   await shot('8-sun-data');
   await click('closeInfo');
   check('and closes', await run(`document.getElementById('sunInfo').hidden`));
